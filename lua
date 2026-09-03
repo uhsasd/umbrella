@@ -409,9 +409,9 @@ menu.misc.manual_shot = interface.group_aa:hotkey('Manual Shot')
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Rage' })
 menu.misc.resolver = interface.group_aa:checkbox('Resolver')
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Rage' })
-menu.misc.cvar_manipulation = interface.group_fl:checkbox('Cvar Manipulation')
-	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' })
-menu.misc.animations = interface.group_ot:checkbox('Anim Breaker')	
+menu.misc.cvar_manipulation = interface.group_aa:checkbox('Cvar Manipulation')
+	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Rage' })
+menu.misc.animations = interface.group_ot:checkbox('Anim Breaker')
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' })
 menu.misc.air_preset = interface.group_ot:combobox('Air', {'Off', 'Static'})
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' }, { menu.misc.animations, true})
@@ -426,7 +426,7 @@ menu.misc.legs_jitter_time = interface.group_ot:slider('Jitter time', 1, 8, 2, t
 menu.misc.m_elements = interface.group_ot:multiselect('misc', {'Move lean', 'HappyMeal', 'Smooth animation', 'Smooth yaw'})
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' }, { menu.misc.animations, true})
 menu.misc.move_lean_amount = interface.group_ot:slider('Move lean value', 0, 100, 0, true, '', 1)
-	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' }, { menu.misc.animations, true}, { menu.misc.m_elements, 'Move lean' })
+	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' }, { menu.misc.animations, true}, { menu.misc.m_elements, 'Move lean' })
 menu.misc.console_filter = interface.group_aa:checkbox('\rConsole filter')
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' })
 menu.misc.drop_nades = interface.group_aa:checkbox('\rDrop Nades', 0x00)
@@ -1848,24 +1848,14 @@ local visuals = {} do
 		local is_dt = is_double_tap()
 		local is_os = is_on_shot_aa()
 		local show_exploit = is_dt or is_os
+		local is_shifting = show_exploit and ctx.exploit_tick and ctx.exploit_tick > 0
 		if show_exploit then
 			ctx.exploit_tick = (ctx.exploit_tick or 0) + 1
-			local lim = 32
-			if interface.refs.dt_limit then local ok,v=pcall(function() return interface.refs.dt_limit:get() end); if ok and type(v)=='number' then lim=v*2 end end
-			if ctx.exploit_tick <= lim then
-				if not crosshair_anim._charging then crosshair_anim.state_anim = 12 end
-				crosshair_anim._charging = true
-			else
-				crosshair_anim._charging = false
-			end
 		else
 			ctx.exploit_tick = 0
-			crosshair_anim._charging = false
 		end
-		local charging_target = crosshair_anim._charging and 1 or 0
-		crosshair_anim.charging_alpha = lerp_anim('charging_alpha', charging_target, 0.15)
-		crosshair_anim.charging_offset = lerp_anim('charging_offset', crosshair_anim._charging and 0 or -8, 0.15)
-		local exploit_color = is_os and {160, 255, 160} or {255,255,255}
+		local charge_target = is_shifting and 1 or 0
+		crosshair_anim.charge_value = lerp_anim('charge_value', charge_target, 0.05)
 		-- dmg
 		local dmg_text = nil
 		local dmg_alpha_norm = 1
@@ -1887,12 +1877,10 @@ local visuals = {} do
 		local line_h = 11
 		local lines = {}
 		table.insert(lines, {text=state_text, is_state=true})
-		local exploit_line_y = start_y + line_h
-		local exploit_placeholder = false
-		if show_exploit then exploit_placeholder = true; table.insert(lines, {text='__placeholder', alpha=0}) end
+		if show_exploit then table.insert(lines, {text='__exploit', alpha=0}) end
 		if dmg_text then table.insert(lines, {text=dmg_text, alpha=dmg_alpha_norm}) end
 		for i, line in ipairs(lines) do
-			if line.text == '__placeholder' then goto continue end
+			if line.text == '__exploit' then goto continue end
 			local y = start_y + (i-1)*line_h + (line.offset_y or 0)
 			local text = line.text
 			if line.is_state then
@@ -1932,41 +1920,42 @@ local visuals = {} do
 		::continue::
 		end
 		if show_exploit then
+			local charge = crosshair_anim.charge_value or 0
+			local is_charging = charge < 0.99
 			local exploit_text = 'exploit'
 			local charging_text = ' charging'
-			local exploit_w = renderer.measure_text('b', exploit_text)
-			local charging_w = renderer.measure_text('b', charging_text)
-			local ca = crosshair_anim.charging_alpha or 0
-			local total_w = exploit_w + charging_w * ca
-			local exploit_x_unscoped = cx - total_w/2
-			local exploit_x_scoped = cx + 18
-			local exploit_x = exploit_x_unscoped + (exploit_x_scoped - exploit_x_unscoped) * scope_t
-			local exploit_y = exploit_line_y
-			local er,eg,eb = exploit_color[1], exploit_color[2], exploit_color[3]
-			renderer.text(exploit_x, exploit_y, er,eg,eb, base_a, 'b', 0, exploit_text)
-			if ca > 0.01 then
-				local charg_x_unscoped = cx - total_w/2 + exploit_w
-				local charg_x_scoped = cx + 18 + exploit_w
-				local charg_x = charg_x_unscoped + (charg_x_scoped - charg_x_unscoped) * scope_t + swing
-				local charg_y = exploit_y + (crosshair_anim.charging_offset or 0)
-				local line_a = ca * base_a
-				local x = charg_x
-				for ch_idx=1, #charging_text do
-					local ch = charging_text:sub(ch_idx,ch_idx)
-					local ch_w = renderer.measure_text('b', ch)
-					local spread = (ch_idx - 1) / math_max(1, #charging_text - 1)
-					local t = (spread * 0.85 + crosshair_anim.grad_offset) % 1
-					local wave = (math_sin(t * 6.283185) + 1) * 0.5
-					wave = wave * wave * (3 - 2 * wave)
-					local kit = math.pow(math_max(0, math_sin(t * 6.283185)), 2.2) * 0.22
-					local r = r1 * (1 - wave) + r2 * wave + kit * 45
-					local g = g1 * (1 - wave) + g2 * wave + kit * 45
-					local b = b1 * (1 - wave) + b2 * wave + kit * 45
-					r = math_min(255, math_max(0, r))
-					g = math_min(255, math_max(0, g))
-					b = math_min(255, math_max(0, b))
-					renderer.text(x, charg_y, r, g, b, line_a, 'b', 0, ch)
-					x = x + ch_w
+			local ew = renderer.measure_text('b', exploit_text)
+			local ex_unscoped = cx - ew/2
+			local ex_scoped = cx + 18
+			local ex = ex_unscoped + (ex_scoped - ex_unscoped) * scope_t
+			local ey = start_y + line_h
+			if is_os then
+				renderer.text(ex, ey, 160, 255, 160, base_a, 'b', 0, full_text)
+			else
+				local charging_alpha_target = is_charging and 1 or 0
+				crosshair_anim.charging_text_alpha = lerp_anim('charging_text_alpha', charging_alpha_target, 0.05)
+				local ew = renderer.measure_text('b', exploit_text)
+				renderer.text(ex, ey, 255, 255, 255, base_a, 'b', 0, exploit_text)
+				local ca = crosshair_anim.charging_text_alpha or 0
+				if ca > 0.01 then
+					local cx_pos = ex + ew
+					for ch_idx = 1, #charging_text do
+						local ch = charging_text:sub(ch_idx, ch_idx)
+						local ch_w = renderer.measure_text('b', ch)
+						local spread = (ch_idx - 1) / math_max(1, #charging_text - 1)
+						local t = (spread * 0.85 + crosshair_anim.grad_offset) % 1
+						local wave = (math_sin(t * 6.283185) + 1) * 0.5
+						wave = wave * wave * (3 - 2 * wave)
+						local kit = math.pow(math_max(0, math_sin(t * 6.283185)), 2.2) * 0.22
+						local r = r1 * (1 - wave) + r2 * wave + kit * 45
+						local g = g1 * (1 - wave) + g2 * wave + kit * 45
+						local b = b1 * (1 - wave) + b2 * wave + kit * 45
+						r = math_min(255, math_max(0, r))
+						g = math_min(255, math_max(0, g))
+						b = math_min(255, math_max(0, b))
+						renderer.text(cx_pos, ey, r, g, b, ca * base_a, 'b', 0, ch)
+						cx_pos = cx_pos + ch_w
+					end
 				end
 			end
 		end
