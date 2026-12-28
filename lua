@@ -45,12 +45,6 @@ panorama.loadstring([[
     NewsAPI.IsNewClientAvailable = () => false;
 ]])()
 
-local memory_tracking = {
-	current_memory = 0,
-	last_gc_time = 0,
-	gc_interval = 60
-}
-
 client_set_event_callback("paint", function()
 	memory_tracking.current_memory = collectgarbage("count")
 	
@@ -191,7 +185,6 @@ function has_multiselect_option(multiselect_ref, option_name)
 	end
 	return false
 end
-
 -- builder menu
 menu.shared.tab = interface.group_aa:combobox('\n', { '• User Section ', '• Anti-Aimbot ' })
 menu.sectionTabs = interface.group_fl:combobox('\n', { 'Configs ', 'Visuals ☻', 'Misc', 'Rage' }):depend({ menu.shared.tab, '• User Section ' })
@@ -203,7 +196,7 @@ menu.antiaim.conditions = interface.group_aa:combobox('State', (unpack or table.
 menu.antiaim.avoid_backstab = interface.group_fl:checkbox('Avoid backstab'):depend({ menu.shared.tab, '• Anti-Aimbot ' })
 menu.antiaim.safe_head = interface.group_fl:checkbox('Safe Head'):depend({ menu.shared.tab, '• Anti-Aimbot ' })
 menu.antiaim.safe_head_states = interface.group_fl:multiselect('Safe Head', { 'Knife', 'Zeus' }):depend({ menu.shared.tab, '• Anti-Aimbot ' }, { menu.antiaim.safe_head, true })
-menu.antiaim.vanish = interface.group_fl:checkbox('Vanish'):depend({ menu.shared.tab, '• Anti-Aimbot ' })
+menu.antiaim.vanish = interface.group_fl:checkbox('vanish'):depend({ menu.shared.tab, '• Anti-Aimbot ' })
 
 menu.antiaim.fast_ladder = interface.group_fl:checkbox('Fast Ladder'):depend({ menu.shared.tab, '• Anti-Aimbot ' })
 menu.antiaim.warmup_dead_enemy = interface.group_fl:checkbox('Warmup/Dead enemy'):depend({ menu.shared.tab, '• Anti-Aimbot ' })
@@ -217,6 +210,37 @@ menu.antiaim.freestanding = interface.group_ot:checkbox('Freestanding \vKey', 0x
 
 menu.antiaim.fs_disablers = interface.group_ot:multiselect('\aFF2B2BFFDisablers', { 'Standing', 'Running', 'Slow-walk', 'Air', 'Air-crouch', 'Crouch', 'Crouch-move' })
 	:depend({ menu.shared.tab, '• Anti-Aimbot ' }, { menu.antiaim.freestanding, true })
+
+menu.antiaim.fakelag_enabled = interface.group_ot:checkbox('Fake lag')
+    :depend({ menu.shared.tab, '• Anti-Aimbot ' }, { menu.antiaim.mode, 'Builder' })
+menu.antiaim.fakelag_limit = interface.group_ot:slider('Fake lag limit', 1, 16, 14, true, 't')
+    :depend({ menu.shared.tab, '• Anti-Aimbot ' }, { menu.antiaim.mode, 'Builder' })
+menu.antiaim.fakelag_amount = interface.group_ot:combobox('Fake lag preset', 'Dynamic', 'Maximum', 'Fluctuate')
+    :depend({ menu.shared.tab, '• Anti-Aimbot ' }, { menu.antiaim.mode, 'Builder' })
+
+do
+    local refs = interface.refs.fakelag
+    if refs.fl_enabled[1] then menu.antiaim.fakelag_enabled:set(refs.fl_enabled[1]:get()) end
+    if refs.fl_limit then menu.antiaim.fakelag_limit:set(refs.fl_limit:get()) end
+    if refs.fl_amount then
+        local value = refs.fl_amount:get()
+        if value == 'Dynamic' or value == 'Maximum' or value == 'Fluctuate' then
+            menu.antiaim.fakelag_amount:set(value)
+        end
+    end
+    local function sync_fakelag()
+        safe_override(refs.fl_enabled[1], menu.antiaim.fakelag_enabled:get())
+        local enabled = refs.fl_enabled[1]
+        if enabled and enabled.hotkey then
+            safe_override(enabled.hotkey, 'Always on')
+        end
+        safe_override(refs.fl_limit, menu.antiaim.fakelag_limit:get())
+        safe_override(refs.fl_amount, menu.antiaim.fakelag_amount:get())
+    end
+    menu.antiaim.fakelag_enabled:set_callback(sync_fakelag)
+    menu.antiaim.fakelag_limit:set_callback(sync_fakelag)
+    menu.antiaim.fakelag_amount:set_callback(sync_fakelag, true)
+end
 
 menu.antiaim.builder = {}
 
@@ -274,33 +298,25 @@ local function create_builder_state(state_name, cheat_name)
 		:depend(build_deps({ tstate.enabled, true }, { tstate.yaw.options, 'Left/Right' }))
 	tstate.yaw.randomize_right_amount = interface.group_aa:slider('\nRandomize ', 0, 100, 0, true, '%', 1, { [0] = 'X' })
 		:depend(build_deps({ tstate.enabled, true }, { tstate.yaw.options, 'Left/Right' }))
-
-	local _modes = {'adaptive','static','faster','outsider','aesthetic','mini'}
 	tstate.delay = {}
+	tstate.delay.left_cycle = { step = 1 }
+	tstate.delay.right_cycle = { step = 1 }
 	tstate.delay.left_enabled = interface.group_aa:checkbox('\rDelay Left\n' .. label_prefix .. state_name)
 		:depend(build_deps({ tstate.enabled, true }))
-	tstate.delay.left_mode = interface.group_aa:combobox('\n' .. label_prefix .. state_name, (unpack or table.unpack)(_modes))
+	tstate.delay.left_1 = interface.group_aa:slider('\v1', 1, 16, 4, true, 't')
 		:depend(build_deps({ tstate.enabled, true }, { tstate.delay.left_enabled, true }))
-	tstate.delay._vals = {}
-	for _, m in ipairs(_modes) do tstate.delay._vals['left_'..m] = {4,4,4} tstate.delay._vals['right_'..m] = {4,4,4} end
-	for i=1,3 do
-		tstate.delay['left_'..i] = interface.group_aa:slider('\n' .. string.rep(' ', i) .. '\n' .. label_prefix .. state_name, 1, 16, 4, true, 't')
-			:depend(build_deps({ tstate.enabled, true }, { tstate.delay.left_enabled, true }))
-	end
+	tstate.delay.left_2 = interface.group_aa:slider('\n2', 1, 16, 4, true, 't')
+		:depend(build_deps({ tstate.enabled, true }, { tstate.delay.left_enabled, true }))
+	tstate.delay.left_3 = interface.group_aa:slider('\n3', 1, 16, 4, true, 't')
+		:depend(build_deps({ tstate.enabled, true }, { tstate.delay.left_enabled, true }))
 	tstate.delay.right_enabled = interface.group_aa:checkbox('\rDelay Right\n' .. label_prefix .. state_name)
 		:depend(build_deps({ tstate.enabled, true }))
-	tstate.delay.right_mode = interface.group_aa:combobox('\n ' .. label_prefix .. state_name, (unpack or table.unpack)(_modes))
+	tstate.delay.right_1 = interface.group_aa:slider('\n1', 1, 16, 4, true, 't')
 		:depend(build_deps({ tstate.enabled, true }, { tstate.delay.right_enabled, true }))
-	for i=1,3 do
-		tstate.delay['right_'..i] = interface.group_aa:slider('\n' .. string.rep(' ', 10+i) .. '\n' .. label_prefix .. state_name, 1, 16, 4, true, 't')
-			:depend(build_deps({ tstate.enabled, true }, { tstate.delay.right_enabled, true }))
-	end
-	do local pl, pr = 'adaptive','adaptive'
-		for i=1,3 do tstate.delay['left_'..i]:set_callback(function(s) tstate.delay._vals['left_'..pl][i]=s:get() end) end
-		for i=1,3 do tstate.delay['right_'..i]:set_callback(function(s) tstate.delay._vals['right_'..pr][i]=s:get() end) end
-		tstate.delay.left_mode:set_callback(function(s) local nm=s:get() for i=1,3 do tstate.delay['left_'..i]:set(tstate.delay._vals['left_'..nm][i]) end pl=nm end)
-		tstate.delay.right_mode:set_callback(function(s) local nm=s:get() for i=1,3 do tstate.delay['right_'..i]:set(tstate.delay._vals['right_'..nm][i]) end pr=nm end)
-	end
+	tstate.delay.right_2 = interface.group_aa:slider('\n2', 1, 16, 4, true, 't')
+		:depend(build_deps({ tstate.enabled, true }, { tstate.delay.right_enabled, true }))
+	tstate.delay.right_3 = interface.group_aa:slider('\n3', 1, 16, 4, true, 't')
+		:depend(build_deps({ tstate.enabled, true }, { tstate.delay.right_enabled, true }))
 
 	tstate.freeze = {}
 	tstate.freeze.enabled = interface.group_aa:checkbox('\rFreeze\n' .. label_prefix .. state_name)
@@ -353,10 +369,8 @@ menu.visuals.aspect_ratio = interface.group_aa:checkbox('Aspect ratio')
 	:depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' })
 menu.visuals.aspect_ratio_dist = interface.group_aa:slider('\nAP_DIST', 0, 200, 133, true, "", 0.01)
 	:depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.aspect_ratio, true })
-	
 menu.visuals.eventlogger = interface.group_aa:checkbox('Event Logger')
 	:depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' })
-	
 menu.visuals.viewmodel = interface.group_aa:checkbox('Viewmodel')
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' } )
 menu.visuals.fov = interface.group_aa:slider('fv', -150, 150, 0, true, '°', 1)
@@ -369,10 +383,8 @@ menu.visuals.offset_z = interface.group_aa:slider('z', -150, 150, 0, true, '°',
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.viewmodel, true } )	
 menu.visuals.viewmodel_options = interface.group_aa:multiselect('\nViewmodel Options', {'Scope down sight', 'Viewmodel in scope', 'Knife opposite hand'})
 	:depend({menu.shared.tab, '• User Section '}, {menu.sectionTabs, 'Visuals ☻'}, {menu.visuals.viewmodel, true})
-
-menu.visuals.fpsoptimization = interface.group_aa:multiselect('Optimization', {'3d sky', 'map', 'weapon', 'etc'})
+menu.visuals.fpsoptimization = interface.group_ot:multiselect('\noptz', {'3d sky', 'map', 'weapon', 'etc'})
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' })
-	
 menu.visuals.crosshair = interface.group_fl:checkbox('Crosshair', true)
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' })
 menu.visuals.crosshair_state_col1 = interface.group_fl:color_picker('State col1', 255, 255, 255, 255)
@@ -387,7 +399,6 @@ menu.visuals.damage_always = interface.group_fl:checkbox('  ↪  Always on')
 	:depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.damage, true })
 menu.visuals.slowdown_indicator = interface.group_fl:checkbox('Slowdown Indicator')
 	:depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' })
-
 menu.visuals.custom_scope = interface.group_fl:checkbox('Custom Scope')
     :depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' })
 menu.visuals.cs_color1 = interface.group_fl:color_picker('\rFirst', 255, 255, 255, 255)
@@ -396,20 +407,17 @@ menu.visuals.cs_color2 = interface.group_fl:color_picker('\rSecond', 255, 255, 2
     :depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.custom_scope, true })
 menu.visuals.cs_gap = interface.group_fl:slider('\rGap', 0, 100, 15)
     :depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.custom_scope, true })
-menu.visuals.cs_lines = interface.group_fl:slider('\rLines', 0, 200, 55)
+menu.visuals.cs_lines = interface.group_fl:slider('\rLines', 0, 400, 55)
     :depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.custom_scope, true })
 menu.visuals.cs_anim = interface.group_fl:slider('\rAnimation', 0, 10, 5, true, 'sf', 1, { [0] = 'Off' })
     :depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.custom_scope, true })	
 
-menu.misc.defensive_in_peek = interface.group_aa:checkbox('Fix defensive in peek')
-	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Rage' })
-menu.misc.recharge_ot_viera = interface.group_aa:checkbox('Recharge ot viera')
-	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Rage' })
-menu.misc.manual_shot = interface.group_aa:hotkey('Manual Shot')
-	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Rage' })
+-- misc
 menu.misc.resolver = interface.group_aa:checkbox('Resolver')
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Rage' })
 menu.misc.cvar_manipulation = interface.group_aa:checkbox('Cvar Manipulation')
+	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Rage' })
+menu.misc.auto_safepoint = interface.group_aa:checkbox('Adaptive SafePoint')
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Rage' })
 menu.misc.animations = interface.group_ot:checkbox('Anim Breaker')
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' })
@@ -426,7 +434,9 @@ menu.misc.legs_jitter_time = interface.group_ot:slider('Jitter time', 1, 8, 2, t
 menu.misc.m_elements = interface.group_ot:multiselect('misc', {'Move lean', 'HappyMeal', 'Smooth animation', 'Smooth yaw'})
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' }, { menu.misc.animations, true})
 menu.misc.move_lean_amount = interface.group_ot:slider('Move lean value', 0, 100, 0, true, '', 1)
-	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' }, { menu.misc.animations, true}, { menu.misc.m_elements, 'Move lean' })
+	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' }, { menu.misc.animations, true}, { menu.misc.m_elements, 'Move lean' })
+menu.misc.use_fixes = interface.group_fl:multiselect('\nfix', {'Fix E plant', 'Fix E buy'})
+    :depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' })
 menu.misc.console_filter = interface.group_aa:checkbox('\rConsole filter')
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' })
 menu.misc.drop_nades = interface.group_aa:checkbox('\rDrop Nades', 0x00)
@@ -441,8 +451,6 @@ menu.misc.buybot_secondary_weapon = interface.group_fl:combobox('\r~ Secondary w
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' }, { menu.misc.buybot, true } )
 menu.misc.buybot_gear = interface.group_fl:multiselect('\r~ Gear', {'Zeus', 'Defuse kit', 'Kevlar', 'Helmet', 'Molotov', 'HE', 'Smoke'})
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' }, { menu.misc.buybot, true } )
-menu.misc.ffi_patch = interface.group_aa:multiselect('ffi patches', {'Weapon', 'Distance'})
-	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' })
 
 local sv_gravity, sv_jump_impulse
 local function init_cvars()
