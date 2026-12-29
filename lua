@@ -1,26 +1,25 @@
-local ui_get, ui_set, ui_is_menu_open, ui_is_active = ui.get, ui.set, ui.is_menu_open, ui.is_active
-local entity_get_local_player, entity_get_prop, entity_is_alive, entity_is_dormant = entity.get_local_player, entity.get_prop, entity.is_alive, entity.is_dormant
-local entity_get_players, entity_get_player_resource, entity_get_player_weapon, entity_get_player_name = entity.get_players, entity.get_player_resource, entity.get_player_weapon, entity.get_player_name
-local entity_get_origin, entity_get_classname, entity_get_esp_data, entity_get_all, entity_set_prop = entity.get_origin, entity.get_classname, entity.get_esp_data, entity.get_all, entity.set_prop
-local globals_curtime, globals_tickinterval, globals_tickcount, globals_maxplayers = globals.curtime, globals.tickinterval, globals.tickcount, globals.maxplayers
-local client_random_int, client_log, client_trace_line = client.random_int, client.log, client.trace_line
-local client_eye_position, client_current_threat, client_trace_bullet, client_camera_angles = client.eye_position, client.current_threat, client.trace_bullet, client.camera_angles
-local client_set_event_callback = client.set_event_callback
+local get_lp, ent_prop, ent_alive, ent_dormant = entity.get_local_player, entity.get_prop, entity.is_alive, entity.is_dormant
+local get_plrs, get_pr, get_wep, get_name = entity.get_players, entity.get_player_resource, entity.get_player_weapon, entity.get_player_name
+local ent_origin, get_class, get_esp, get_ents, set_ent_prop = entity.get_origin, entity.get_classname, entity.get_esp_data, entity.get_all, entity.set_prop
+local cur_time, tick_int, tick_cnt, max_players = globals.curtime, globals.tickinterval, globals.tickcount, globals.maxplayers
+local rand_int, trace_ln = client.random_int, client.trace_line
+local eye_pos, get_threat, cam_angles = client.eye_position, client.current_threat, client.camera_angles
+local on_event = client.set_event_callback
 local math_floor, math_sqrt, math_abs, math_deg, math_atan2 = math.floor, math.sqrt, math.abs, math.deg, math.atan2
 local math_min, math_max, math_huge = math.min, math.max, math.huge
 local math_sin, math_cos, math_rad = math.sin, math.cos, math.rad
 local bit_band, bit_lshift = bit.band, bit.lshift
-local pui = require("gamesense/pui")
-local vector = require("vector")
-local c_entity = require("gamesense/entity")
-local csgo_weapons = require("gamesense/csgo_weapons")
-local base64 = require("gamesense/base64")
-local clipboard = require("gamesense/clipboard")
-local inspect = require("gamesense/inspect")
-local msgpack = require("gamesense/msgpack")
-local ffi = require("ffi")
+local pui = require('gamesense/pui')
+local vector = require('vector')
+local c_entity = require('gamesense/entity')
+local csgo_weapons = require('gamesense/csgo_weapons')
+local base64 = require('gamesense/base64')
+local clipboard = require('gamesense/clipboard')
+local inspect = require('gamesense/inspect')
+local msgpack = require('gamesense/msgpack')
+local ffi = require('ffi')
 local ffi_vp, ffi_va, ffi_vp_addr, ffi_va_addr
-	do
+do
 	local jmp_ecx = client.find_signature('engine.dll', '\xFF\xE1')
 	local get_proc = client.find_signature('engine.dll', '\xFF\x15\xCC\xCC\xCC\xCC\xA3\xCC\xCC\xCC\xCC\xEB\x05')
 	local get_mod = client.find_signature('engine.dll', '\xFF\x15\xCC\xCC\xCC\xCC\x85\xC0\x74\x0B')
@@ -45,18 +44,12 @@ panorama.loadstring([[
     NewsAPI.IsNewClientAvailable = () => false;
 ]])()
 
-local memory_tracking = {
-	current_memory = 0,
-	last_gc_time = 0,
-	gc_interval = 60
-}
+on_event('paint', function()
+	mem.current_memory = collectgarbage('count')
 
-client_set_event_callback("paint", function()
-	memory_tracking.current_memory = collectgarbage("count")
-	
-	if globals_curtime() - memory_tracking.last_gc_time >= memory_tracking.gc_interval then
-		collectgarbage("collect")
-		memory_tracking.last_gc_time = globals_curtime()
+	if cur_time() - mem.last_gc_time >= mem.gc_interval then
+		collectgarbage('collect')
+		mem.last_gc_time = cur_time()
 	end
 end)
 
@@ -66,12 +59,12 @@ local function safe_ref(...)
 	return a, b
 end
 
-local function safe_override(ref, value)
+local function safe_ovr(ref, value)
 	if not ref then return end
 	pcall(function() ref:override(value) end)
 end
 
-local function table_contains(table, value)
+local function contains(table, value)
 	for _, v in pairs(table) do
 		if v == value then return true end
 	end
@@ -85,9 +78,9 @@ local ENTITY_FLAGS = {
 	[256] = 'Defuse', [512] = 'Fakeduck', [1024] = 'Pin pulled', [2048] = 'Hit', [4096] = 'Occluded'
 }
 
-local function entity_get_flag(player, flag)
-	if not player or not entity_is_alive(player) then return false end
-	local esp_data = entity_get_esp_data(player)
+local function has_flag(player, flag)
+	if not player or not ent_alive(player) then return false end
+	local esp_data = get_esp(player)
 	if not esp_data or not esp_data.flags then return false end
 	local f = esp_data.flags
 	for bit_val, name in pairs(ENTITY_FLAGS) do
@@ -98,43 +91,43 @@ end
 
 -- Refs
 local interface = {
-    group_aa = pui.group('AA', 'Anti-Aimbot angles'),
-    group_fl = pui.group('AA', 'Fake lag'),
-    group_ot = pui.group('AA', 'Other'),
-    refs = {}
+	group_aa = pui.group('AA', 'Anti-Aimbot angles'),
+	group_fl = pui.group('AA', 'Fake lag'),
+	group_ot = pui.group('AA', 'Other'),
+	refs = {}
 }
 
 interface.refs.angles = {
 	enabled = safe_ref('AA', 'Anti-Aimbot angles', 'Enabled'),
-    pitch = { safe_ref('AA', 'Anti-Aimbot angles', 'Pitch') },
-    yaw_base = safe_ref('AA', 'Anti-Aimbot angles', 'Yaw base'),
-    yaw = { safe_ref('AA', 'Anti-Aimbot angles', 'Yaw') },
-    yaw_jitter = { safe_ref('AA', 'Anti-Aimbot angles', 'Yaw jitter') },
-    body_yaw = { safe_ref('AA', 'Anti-Aimbot angles', 'Body yaw') },
-    fs_body = safe_ref('AA', 'Anti-Aimbot angles', 'Freestanding body yaw'),
-    fs = safe_ref('AA', 'Anti-Aimbot angles', 'Freestanding'),
-    edge_yaw = safe_ref('AA', 'Anti-Aimbot angles', 'Edge yaw'),
-    roll = safe_ref('AA', 'Anti-Aimbot angles', 'Roll'),
+	pitch = { safe_ref('AA', 'Anti-Aimbot angles', 'Pitch') },
+	yaw_base = safe_ref('AA', 'Anti-Aimbot angles', 'Yaw base'),
+	yaw = { safe_ref('AA', 'Anti-Aimbot angles', 'Yaw') },
+	yaw_jitter = { safe_ref('AA', 'Anti-Aimbot angles', 'Yaw jitter') },
+	body_yaw = { safe_ref('AA', 'Anti-Aimbot angles', 'Body yaw') },
+	fs_body = safe_ref('AA', 'Anti-Aimbot angles', 'Freestanding body yaw'),
+	fs = safe_ref('AA', 'Anti-Aimbot angles', 'Freestanding'),
+	edge_yaw = safe_ref('AA', 'Anti-Aimbot angles', 'Edge yaw'),
+	roll = safe_ref('AA', 'Anti-Aimbot angles', 'Roll'),
 }
 
 interface.refs.fakelag = {
-    fl_limit = safe_ref('AA', 'Fake lag', 'Limit'),
-    fl_enabled = { safe_ref('AA', 'Fake lag', 'Enabled') },
-    fl_amount = safe_ref('AA', 'Fake lag', 'Amount'),
-    fl_variance = safe_ref('AA', 'Fake lag', 'Variance'),
+	fl_limit = safe_ref('AA', 'Fake lag', 'Limit'),
+	fl_enabled = { safe_ref('AA', 'Fake lag', 'Enabled') },
+	fl_amount = safe_ref('AA', 'Fake lag', 'Amount'),
+	fl_variance = safe_ref('AA', 'Fake lag', 'Variance'),
 }
 
 interface.refs.other = {
-    slow = { safe_ref('AA', 'Other', 'Slow motion') },
-    leg_move = { safe_ref('AA', 'Other', 'Leg movement') },
-    onshot = { safe_ref('AA', 'Other', 'On shot anti-aim') },
-    fake_peek = { safe_ref('AA', 'Other', 'Fake peek') },
+	slow = { safe_ref('AA', 'Other', 'Slow motion') },
+	leg_move = { safe_ref('AA', 'Other', 'Leg movement') },
+	onshot = { safe_ref('AA', 'Other', 'On shot anti-aim') },
+	fake_peek = { safe_ref('AA', 'Other', 'Fake peek') },
 }
 
 interface.reference = {
-    visuals = {
-        scope = pui.reference('Visuals', 'Effects', 'Remove scope overlay'),
-    }
+	visuals = {
+		scope = pui.reference('Visuals', 'Effects', 'Remove scope overlay'),
+	}
 }
 
 interface.refs.aimbot = { safe_ref('Rage', 'Aimbot', 'Enabled') }
@@ -150,24 +143,46 @@ interface.refs.ping = { safe_ref('Misc', 'Miscellaneous', 'Ping spike') }
 interface.refs.quickstop = { safe_ref('Rage', 'Aimbot', 'Quick stop') }
 
 -- helpers for refs
-local function is_fake_duck() local r = interface.refs.fd[1]; return r and r:get() end
-local function is_slow_motion() local s = interface.refs.other.slow[1]; return s and s:get() and s.hotkey:get() end
-local function is_double_tap() local d = interface.refs.dt[1]; return d and d.hotkey:get() and d:get() and not is_fake_duck() end
-local function is_on_shot_aa() local o = interface.refs.other.onshot[1]; return o and o.hotkey:get() and o:get() and not is_double_tap() and not is_fake_duck() end
-local function get_shifting_enough()
-	local me = entity_get_local_player()
-	if not me or not entity_is_alive(me) then return true end
-	local tickbase = entity_get_prop(me, 'm_nTickBase')
+local function is_fd()
+	local r = interface.refs.fd[1]
+	return r and r:get()
+end
+
+local function is_slow_motion()
+	local s = interface.refs.other.slow[1]
+	return s and s:get() and s.hotkey:get()
+end
+
+local function is_double_tap()
+	local d = interface.refs.dt[1]
+	return d and d.hotkey:get() and d:get() and not is_fd()
+end
+
+local function is_hs()
+	local o = interface.refs.other.onshot[1]
+	return o and o.hotkey:get() and o:get() and not is_double_tap() and not is_fd()
+end
+
+local function can_shift()
+	local me = get_lp()
+	if not me or not ent_alive(me) then return true end
+	local tickbase = ent_prop(me, 'm_nTickBase')
 	if not tickbase then return true end
-	local tickcount = globals_tickcount()
+	local tickcount = tick_cnt()
 	local latency = 0
-	if client.latency then local ok, v = pcall(client.latency); if ok and type(v)=='number' then latency = v end end
-	local tickinterval = globals_tickinterval()
-	if not tickinterval or tickinterval==0 then tickinterval = 0.015625 end
+	if client.latency then
+		local ok, v = pcall(client.latency)
+		if ok and type(v) == 'number' then latency = v end
+	end
+	local tickinterval = tick_int()
+	if not tickinterval or tickinterval == 0 then tickinterval = 0.015625 end
 	local function toticks(t) return math_floor(t / tickinterval + 0.5) end
 	local a = math_floor(((tickbase - tickcount) - 3) - (toticks(latency) * 0.5) + (0.5 * latency * 10))
 	local limit = 14
-	if interface.refs.dt_limit then local ok, v = pcall(function() return interface.refs.dt_limit:get() end); if ok and type(v)=='number' then limit = v end end
+	if interface.refs.dt_limit then
+		local ok, v = pcall(function() return interface.refs.dt_limit:get() end)
+		if ok and type(v) == 'number' then limit = v end
+	end
 	local m = -14.0 + (limit - 1) + 3
 	return a <= m
 end
@@ -175,10 +190,10 @@ end
 --- builder main
 local menu = { shared = {}, antiaim = {}, visuals = {}, misc = {} }
 local hotkeys = {
-    min_damage = function()
-        local ref = interface.refs.min_dmg[1]
-        return ref and ref.hotkey:get()
-    end
+	min_damage = function()
+		local ref = interface.refs.min_dmg[1]
+		return ref and ref.hotkey:get()
+	end
 }
 local anti_aim_states = { 'Standing', 'Running', 'Slow-Walk', 'Air', 'Air-C', 'Duck', 'Duck-M', 'Freestanding' }
 local FL_ONGROUND = bit_lshift(1, 0)
@@ -220,34 +235,34 @@ menu.antiaim.fs_disablers = interface.group_ot:multiselect('\aFF2B2BFFDisablers'
 	:depend({ menu.shared.tab, '• Anti-Aimbot ' }, { menu.antiaim.freestanding, true })
 
 menu.antiaim.fakelag_enabled = interface.group_ot:checkbox('Fake lag')
-    :depend({ menu.shared.tab, '• Anti-Aimbot ' }, { menu.antiaim.mode, 'Builder' })
+	:depend({ menu.shared.tab, '• Anti-Aimbot ' }, { menu.antiaim.mode, 'Builder' })
 menu.antiaim.fakelag_limit = interface.group_ot:slider('Fake lag limit', 1, 16, 14, true, 't')
-    :depend({ menu.shared.tab, '• Anti-Aimbot ' }, { menu.antiaim.mode, 'Builder' })
+	:depend({ menu.shared.tab, '• Anti-Aimbot ' }, { menu.antiaim.mode, 'Builder' })
 menu.antiaim.fakelag_amount = interface.group_ot:combobox('Fake lag preset', 'Dynamic', 'Maximum', 'Fluctuate')
-    :depend({ menu.shared.tab, '• Anti-Aimbot ' }, { menu.antiaim.mode, 'Builder' })
+	:depend({ menu.shared.tab, '• Anti-Aimbot ' }, { menu.antiaim.mode, 'Builder' })
 
 do
-    local refs = interface.refs.fakelag
-    if refs.fl_enabled[1] then menu.antiaim.fakelag_enabled:set(refs.fl_enabled[1]:get()) end
-    if refs.fl_limit then menu.antiaim.fakelag_limit:set(refs.fl_limit:get()) end
-    if refs.fl_amount then
-        local value = refs.fl_amount:get()
-        if value == 'Dynamic' or value == 'Maximum' or value == 'Fluctuate' then
-            menu.antiaim.fakelag_amount:set(value)
-        end
-    end
-    local function sync_fakelag()
-        safe_override(refs.fl_enabled[1], menu.antiaim.fakelag_enabled:get())
-        local enabled = refs.fl_enabled[1]
-        if enabled and enabled.hotkey then
-            safe_override(enabled.hotkey, 'Always on')
-        end
-        safe_override(refs.fl_limit, menu.antiaim.fakelag_limit:get())
-        safe_override(refs.fl_amount, menu.antiaim.fakelag_amount:get())
-    end
-    menu.antiaim.fakelag_enabled:set_callback(sync_fakelag)
-    menu.antiaim.fakelag_limit:set_callback(sync_fakelag)
-    menu.antiaim.fakelag_amount:set_callback(sync_fakelag, true)
+	local refs = interface.refs.fakelag
+	if refs.fl_enabled[1] then menu.antiaim.fakelag_enabled:set(refs.fl_enabled[1]:get()) end
+	if refs.fl_limit then menu.antiaim.fakelag_limit:set(refs.fl_limit:get()) end
+	if refs.fl_amount then
+		local value = refs.fl_amount:get()
+		if value == 'Dynamic' or value == 'Maximum' or value == 'Fluctuate' then
+			menu.antiaim.fakelag_amount:set(value)
+		end
+	end
+	local function sync_fakelag()
+		safe_ovr(refs.fl_enabled[1], menu.antiaim.fakelag_enabled:get())
+		local enabled = refs.fl_enabled[1]
+		if enabled and enabled.hotkey then
+			safe_ovr(enabled.hotkey, 'Always on')
+		end
+		safe_ovr(refs.fl_limit, menu.antiaim.fakelag_limit:get())
+		safe_ovr(refs.fl_amount, menu.antiaim.fakelag_amount:get())
+	end
+	menu.antiaim.fakelag_enabled:set_callback(sync_fakelag)
+	menu.antiaim.fakelag_limit:set_callback(sync_fakelag)
+	menu.antiaim.fakelag_amount:set_callback(sync_fakelag, true)
 end
 
 menu.antiaim.builder = {}
@@ -257,26 +272,29 @@ local function send_settings(src, dst)
 		local d = dst[k]
 		if d == nil then goto continue end
 		local is_gettable = pcall(function() return v.get ~= nil end)
-		if is_gettable and type(v.get) == "function" then
+		if is_gettable and type(v.get) == 'function' then
 			local ok, value = pcall(function() return v:get() end)
-			if ok and d.set then pcall(function() d:set(value) end) end
-		elseif type(v) == "table" and type(d) == "table" then send_settings(v, d)
+			if ok and d.set then
+				pcall(function() d:set(value) end)
+			end
+		elseif type(v) == 'table' and type(d) == 'table' then
+			send_settings(v, d)
 		end
 		::continue::
 	end
 end
 
 -- builder settings
-local function create_builder_state(state_name, cheat_name)
+local function mk_state(state_name, cheat_name)
 	local tstate = {}
 	local is_default = cheat_name == 'default' or cheat_name == '\aC8C8C8FFdefault'
 	local label_prefix = (cheat_name and not is_default) and (cheat_name .. ' - ') or (is_default and 'default - ' or '')
-	
+
 	local base_deps = { { menu.shared.tab, '• Anti-Aimbot ' }, { menu.antiaim.conditions, state_name }, { menu.antiaim.mode, 'Builder' } }
 	if cheat_name then
 		table.insert(base_deps, { menu.antiaim.cheat_type, cheat_name })
 	end
-		
+
 	local function build_deps(...)
 		local deps = {}
 		for _, dep in ipairs(base_deps) do deps[#deps+1] = dep end
@@ -291,8 +309,8 @@ local function create_builder_state(state_name, cheat_name)
 	tstate.body_yaw.type = interface.group_aa:combobox('\rBody Yaw\n' .. label_prefix .. state_name, 'Without', 'Jitter')
 		:depend(build_deps({ tstate.enabled, true }))
 	tstate.body_yaw.jitter = interface.group_aa:slider('\n' .. label_prefix .. state_name, -60, 60, 0, true, '°', 1, { [0] = ' ' })
-		:depend(build_deps({ tstate.enabled, true }, { tstate.body_yaw.type, 'Jitter' }))	
-		
+		:depend(build_deps({ tstate.enabled, true }, { tstate.body_yaw.type, 'Jitter' }))
+
 	tstate.yaw = {}
 	tstate.yaw.options = interface.group_aa:multiselect('Yaw options\n' .. label_prefix .. state_name, { 'Yaw', 'Left/Right' })
 		:depend(build_deps({ tstate.enabled, true }))
@@ -362,7 +380,7 @@ menu.antiaim.cheat_builder = {}
 for _, st in ipairs(anti_aim_states) do
 	menu.antiaim.cheat_builder[st] = {}
 	for _, cn in ipairs(cheat_types_ui) do
-		menu.antiaim.cheat_builder[st][cn] = create_builder_state(st, cn)
+		menu.antiaim.cheat_builder[st][cn] = mk_state(st, cn)
 	end
 end
 
@@ -375,12 +393,12 @@ menu.antiaim.test_preset = interface.group_fl:combobox('Test preset', '\aC1C1C1F
 -- visuals
 menu.visuals.aspect_ratio = interface.group_aa:checkbox('Aspect ratio')
 	:depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' })
-menu.visuals.aspect_ratio_dist = interface.group_aa:slider('\nAP_DIST', 0, 200, 133, true, "", 0.01)
+menu.visuals.aspect_ratio_dist = interface.group_aa:slider('\nAP_DIST', 0, 200, 133, true, '', 0.01)
 	:depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.aspect_ratio, true })
-	
+
 menu.visuals.eventlogger = interface.group_aa:checkbox('Event Logger')
 	:depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' })
-	
+
 menu.visuals.viewmodel = interface.group_aa:checkbox('Viewmodel')
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' } )
 menu.visuals.fov = interface.group_aa:slider('fv', -150, 150, 0, true, '°', 1)
@@ -390,13 +408,13 @@ menu.visuals.offset_x = interface.group_aa:slider('x', -150, 150, 0, true, '°',
 menu.visuals.offset_y = interface.group_aa:slider('y', -150, 150, 0, true, '°', 1)
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.viewmodel, true } )
 menu.visuals.offset_z = interface.group_aa:slider('z', -150, 150, 0, true, '°', 1)
-	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.viewmodel, true } )	
+	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.viewmodel, true } )
 menu.visuals.viewmodel_options = interface.group_aa:multiselect('\nViewmodel Options', {'Scope down sight', 'Viewmodel in scope', 'Knife opposite hand'})
 	:depend({menu.shared.tab, '• User Section '}, {menu.sectionTabs, 'Visuals ☻'}, {menu.visuals.viewmodel, true})
 
 menu.visuals.fpsoptimization = interface.group_ot:multiselect('\noptz', {'3d sky', 'map', 'weapon', 'etc'})
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' })
-	
+
 menu.visuals.crosshair = interface.group_fl:checkbox('Crosshair', true)
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' })
 menu.visuals.crosshair_state_col1 = interface.group_fl:color_picker('State col1', 255, 255, 255, 255)
@@ -413,17 +431,17 @@ menu.visuals.slowdown_indicator = interface.group_fl:checkbox('Slowdown Indicato
 	:depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' })
 
 menu.visuals.custom_scope = interface.group_fl:checkbox('Custom Scope')
-    :depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' })
+	:depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' })
 menu.visuals.cs_color1 = interface.group_fl:color_picker('\rFirst', 255, 255, 255, 255)
-    :depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.custom_scope, true })
+	:depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.custom_scope, true })
 menu.visuals.cs_color2 = interface.group_fl:color_picker('\rSecond', 255, 255, 255, 255)
-    :depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.custom_scope, true })
+	:depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.custom_scope, true })
 menu.visuals.cs_gap = interface.group_fl:slider('\rGap', 0, 100, 15)
-    :depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.custom_scope, true })
+	:depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.custom_scope, true })
 menu.visuals.cs_lines = interface.group_fl:slider('\rLines', 0, 400, 55)
-    :depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.custom_scope, true })
+	:depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.custom_scope, true })
 menu.visuals.cs_anim = interface.group_fl:slider('\rAnimation', 0, 10, 5, true, 'sf', 1, { [0] = 'Off' })
-    :depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.custom_scope, true })	
+	:depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Visuals ☻' }, { menu.visuals.custom_scope, true })
 
 menu.misc.resolver = interface.group_aa:checkbox('Resolver')
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Rage' })
@@ -449,7 +467,7 @@ menu.misc.m_elements = interface.group_ot:multiselect('misc', {'Move lean', 'Hap
 menu.misc.move_lean_amount = interface.group_ot:slider('Move lean value', 0, 100, 0, true, '', 1)
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' }, { menu.misc.animations, true}, { menu.misc.m_elements, 'Move lean' })
 menu.misc.use_fixes = interface.group_fl:multiselect('\nfix', {'Fix E plant', 'Fix E buy'})
-    :depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' })
+	:depend({ menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' })
 
 menu.misc.console_filter = interface.group_aa:checkbox('\rConsole filter')
 	:depend( { menu.shared.tab, '• User Section ' }, { menu.sectionTabs, 'Misc' })
@@ -468,17 +486,17 @@ menu.misc.buybot_gear = interface.group_fl:multiselect('\r~ Gear', {'Zeus', 'Def
 
 local sv_gravity, sv_jump_impulse
 local function init_cvars()
-	sv_gravity = cvar.sv_gravity:get_float() * globals_tickinterval()
-	sv_jump_impulse = cvar.sv_jump_impulse:get_float() * globals_tickinterval()
+	sv_gravity = cvar.sv_gravity:get_float() * tick_int()
+	sv_jump_impulse = cvar.sv_jump_impulse:get_float() * tick_int()
 end
 local fs_checkbox = false
 menu.antiaim.freestanding:set_callback(function(self) fs_checkbox = self:get() end, true)
 
 local aa = {} do
 	ctx = {
-		me = nil, state = "Standing", movement_state = "Standing",
+		me = nil, state = 'Standing', movement_state = 'Standing',
 		manual_side = nil, velocity = vector(0,0,0), speed = 0, flags = 0, duck_amount = 0,
-		weapon_id = 0, weapon_name = "none", last_weapon = "none",
+		weapon_id = 0, weapon_name = 'none', last_weapon = 'none',
 		tick_count = 0, health = 100, armor = 0, body_yaw = 0,
 		enemy_distance = math_huge,
 		on_ground = true, air = false, crouch = false, moving = false, peeking = false,
@@ -492,7 +510,7 @@ local aa = {} do
 		manual_active = false, current_manual = nil,
 		vanish_trigger_count = 0, vanish_remaining = 0, vanish_misses = 0,
 		ground_timer = 0,
-		display_state = "Standing", state_timer = 0
+		display_state = 'Standing', state_timer = 0
 	}
 
 	local math_logic = {
@@ -502,7 +520,7 @@ local aa = {} do
 		randomize = function(value, percent)
 			if percent == 0 then return value end
 			local range = math_abs(value) * (percent * 0.01)
-			return client_random_int(value - range, value + range)
+			return rand_int(value - range, value + range)
 		end
 	}
 
@@ -510,38 +528,38 @@ local aa = {} do
 	local max_tickbase = 0
 	local last_send_choke = 0
 
-	local function extrapolate_pos(position, tick, player)
+	local function extrap(position, tick, player)
 		local p_origin = position
-		local v = vector(entity_get_prop(player, 'm_vecVelocity'))
+		local v = vector(ent_prop(player, 'm_vecVelocity'))
 		local g = v.z > 0 and -sv_gravity or sv_jump_impulse
-		local ti = globals_tickinterval()
+		local ti = tick_int()
 		for i = 1, tick do
 			local prev = p_origin
 			p_origin = vector(p_origin.x + v.x * ti, p_origin.y + v.y * ti, p_origin.z + (v.z + g) * ti)
-			if client_trace_line(-1, prev.x, prev.y, prev.z, p_origin.x, p_origin.y, p_origin.z) <= 0.99 then return prev end
+			if trace_ln(-1, prev.x, prev.y, prev.z, p_origin.x, p_origin.y, p_origin.z) <= 0.99 then return prev end
 		end
 		return p_origin
 	end
 
-	local function update_peeking()
+	local function upd_peek()
 		ctx.peeking = false
 		if not ctx.me or not ctx.moving then return end
-		local threat = client_current_threat()
+		local threat = get_threat()
 		if not threat then return end
-		if not entity_is_alive(threat) then return end
-		if entity_get_flag(threat, 'Hit') then ctx.peeking = true return end
-		if entity_get_flag(threat, 'Occluded') then return end
-		local tx, ty, tz = entity_get_origin(threat)
+		if not ent_alive(threat) then return end
+		if has_flag(threat, 'Hit') then ctx.peeking = true return end
+		if has_flag(threat, 'Occluded') then return end
+		local tx, ty, tz = ent_origin(threat)
 		if tx == nil or ty == nil or tz == nil then return end
-		local eye_x, eye_y, eye_z = client_eye_position()
+		local eye_x, eye_y, eye_z = eye_pos()
 		if eye_x == nil or eye_y == nil or eye_z == nil then return end
-		local fraction = client_trace_line(ctx.me, eye_x, eye_y, eye_z, tx, ty, tz + 64)
+		local fraction = trace_ln(ctx.me, eye_x, eye_y, eye_z, tx, ty, tz + 64)
 		if fraction and fraction > 0.97 then ctx.peeking = true end
 	end
 
-	local function update_defensive()
+	local function upd_def()
 		if not ctx.me then return end
-		local tickbase = entity_get_prop(ctx.me, 'm_nTickBase') or 0
+		local tickbase = ent_prop(ctx.me, 'm_nTickBase') or 0
 		if math_abs(tickbase - max_tickbase) > 64 then max_tickbase = 0 end
 		local left = 0
 		if tickbase > max_tickbase then max_tickbase = tickbase
@@ -557,18 +575,18 @@ local aa = {} do
 	end
 
 	local function update_weapon()
-		local w = entity_get_player_weapon(ctx.me)
+		local w = get_wep(ctx.me)
 		if not w then return end
-		local info = csgo_weapons[entity_get_prop(w, 'm_iItemDefinitionIndex')]
+		local info = csgo_weapons[ent_prop(w, 'm_iItemDefinitionIndex')]
 		if not info then return end
 		local types = { [0] = 'melee', [1] = 'pistols', [2] = 'smg', [3] = 'rifles', [4] = 'shotgun', [5] = 'sniper', [6] = 'machinegun', [7] = 'c4', [9] = 'grenade' }
-		local name = info.console_name:gsub('weapon_', ''):gsub("_.*", ""):gsub('bayonet', 'knife'):gsub('g3sg1', 'autosnipers'):gsub('scar20', 'autosnipers')
+		local name = info.console_name:gsub('weapon_', ''):gsub('_.*', ''):gsub('bayonet', 'knife'):gsub('g3sg1', 'autosnipers'):gsub('scar20', 'autosnipers')
 		ctx.last_weapon = ctx.weapon_name
 		ctx.weapon_name = types[info.weapon_type_int] or name
-		local na = entity_get_prop(ctx.me, 'm_flNextAttack') or 0
-		local np = entity_get_prop(w, 'm_flNextPrimaryAttack') or 0
-		local ns = entity_get_prop(w, 'm_flNextSecondaryAttack') or 0
-		local now = globals_curtime()
+		local na = ent_prop(ctx.me, 'm_flNextAttack') or 0
+		local np = ent_prop(w, 'm_flNextPrimaryAttack') or 0
+		local ns = ent_prop(w, 'm_flNextSecondaryAttack') or 0
+		local now = cur_time()
 		ctx.weapon_ready = na < now and np < now and ns < now
 	end
 
@@ -618,29 +636,29 @@ local aa = {} do
 		end
 	end
 
-	local function update_manual_hotkey()
+	local function upd_manual()
 		update_hotkey(menu.antiaim.manual_left, 'Left')
 		update_hotkey(menu.antiaim.manual_right, 'Right')
 		update_hotkey(menu.antiaim.manual_forward, 'Forward')
 	end
 
 	local function update_ctx(cmd)
-		ctx.me = entity_get_local_player()
-		if not ctx.me or not entity_is_alive(ctx.me) then return end
+		ctx.me = get_lp()
+		if not ctx.me or not ent_alive(ctx.me) then return end
 
-		ctx.tick_count = globals_tickcount()
-		ctx.flags = entity_get_prop(ctx.me, "m_fFlags") or 0
-		ctx.duck_amount = entity_get_prop(ctx.me, "m_flDuckAmount") or 0
-		ctx.health = entity_get_prop(ctx.me, 'm_iHealth') or 100
-		ctx.armor = entity_get_prop(ctx.me, 'm_ArmorValue') or 0
-		ctx.movetype = entity_get_prop(ctx.me, 'm_MoveType') or 0
+		ctx.tick_count = tick_cnt()
+		ctx.flags = ent_prop(ctx.me, 'm_fFlags') or 0
+		ctx.duck_amount = ent_prop(ctx.me, 'm_flDuckAmount') or 0
+		ctx.health = ent_prop(ctx.me, 'm_iHealth') or 100
+		ctx.armor = ent_prop(ctx.me, 'm_ArmorValue') or 0
+		ctx.movetype = ent_prop(ctx.me, 'm_MoveType') or 0
 
-		local vx, vy, vz = entity_get_prop(ctx.me, "m_vecVelocity")
+		local vx, vy, vz = ent_prop(ctx.me, 'm_vecVelocity')
 		ctx.velocity = vector(vx or 0, vy or 0, vz or 0)
 		ctx.speed = ctx.velocity:length2d()
 
 		update_weapon()
-		update_defensive()
+		upd_def()
 
 		ctx.on_ground = bit_band(ctx.flags, FL_ONGROUND) ~= 0
 		ctx.air = not ctx.on_ground
@@ -663,13 +681,13 @@ local aa = {} do
 		last_send_choke = cmd.chokedcommands
 
 		local closest = math_huge
-		local me_origin = vector(entity_get_origin(ctx.me))
-		for _, enemy in ipairs(entity_get_players(true)) do
-			local d = vector(entity_get_origin(enemy)):dist(me_origin)
+		local me_origin = vector(ent_origin(ctx.me))
+		for _, enemy in ipairs(get_plrs(true)) do
+			local d = vector(ent_origin(enemy)):dist(me_origin)
 			if d < closest then closest = d end
 		end
 		ctx.enemy_distance = closest
-		update_peeking()
+		upd_peek()
 
 		if ctx.air then ctx.state = ctx.crouch and 'Air-C' or 'Air'
 		elseif ctx.moving and ctx.ground_timer >= 4 then
@@ -688,7 +706,7 @@ local aa = {} do
 			ctx.state = 'Freestanding'
 		end
 
-		update_manual_hotkey()
+		upd_manual()
 		ctx.manual_side = ctx.current_manual
 		ctx.manual_active = ctx.manual_side ~= nil
 
@@ -703,37 +721,17 @@ local aa = {} do
 		end
 	end
 
-	local function get_closest_enemy()
-		local closest_d, closest = math_huge, nil
-		if not ctx.me then return closest_d, closest end
-		local me_o = vector(entity_get_origin(ctx.me))
-		for _, e in ipairs(entity_get_players(true)) do
-			local d = vector(entity_get_origin(e)):dist(me_o)
-			if d < closest_d then closest_d, closest = d, e end
-		end
-		return closest_d, closest
-	end
-
-	local function any_enemy_alive()
+	local function has_enemy()
 		if not ctx.me then return false end
-		local my_team = entity_get_prop(ctx.me, 'm_iTeamNum')
-		local pr = entity_get_player_resource()
-		for i = 1, globals_maxplayers() do
-			if entity_get_prop(pr, 'm_bConnected', i) == 1 then
-				local pt = entity_get_prop(pr, 'm_iTeam', i)
-				if ctx.me ~= i and pt ~= my_team and entity_get_prop(pr, 'm_bAlive', i) == 1 then return true end
+		local my_team = ent_prop(ctx.me, 'm_iTeamNum')
+		local pr = get_pr()
+		for i = 1, max_players() do
+			if ent_prop(pr, 'm_bConnected', i) == 1 then
+				local pt = ent_prop(pr, 'm_iTeam', i)
+				if ctx.me ~= i and pt ~= my_team and ent_prop(pr, 'm_bAlive', i) == 1 then return true end
 			end
 		end
 		return false
-	end
-
-	local function avoid_backstab()
-		if not menu.antiaim.avoid_backstab:get() or ctx.manual_active then return false end
-		local d, e = get_closest_enemy()
-		if not e or d > 240 then return false end
-		local w = entity_get_player_weapon(e)
-		if not w or entity_get_classname(w) ~= 'CKnife' then return false end
-		return entity_get_flag(e, 'Hit')
 	end
 
 	-- Yaw modifier
@@ -742,12 +740,12 @@ local aa = {} do
 		local mtype = settings.yaw_modifier.type:get()
 		local value = settings.yaw_modifier.offset:get() or 0
 		local speed = settings.yaw_modifier.speed:get() or 50
-		local time = globals_curtime() * (speed / 10)
+		local time = cur_time() * (speed / 10)
 		if mtype == 'Offset' then return inverter and value or 0
-		elseif mtype == 'Center' then 
-			value = value * 0.5 
+		elseif mtype == 'Center' then
+			value = value * 0.5
 			return inverter and -value or value
-		elseif mtype == 'Random' then return client_random_int(-value, value)
+		elseif mtype == 'Random' then return rand_int(-value, value)
 		elseif mtype == 'Spin' then return (inverter and -1 or 1) * (value * (time % 2 - 1))
 		elseif mtype == 'Square' then return (math_floor(time) % 2 == 0) and value or -value
 		end
@@ -756,11 +754,11 @@ local aa = {} do
 
 	local function yaw_update(settings, inverter, manual_yaw)
 		local yaw = 0
-		
+
 		if settings.yaw and settings.yaw.options and has_multiselect_option(settings.yaw.options, 'Yaw') then
 			yaw = yaw + (settings.yaw.offset:get() or 0)
 		end
-		
+
 		if settings.yaw and settings.yaw.options and has_multiselect_option(settings.yaw.options, 'Left/Right') then
 			local lr_yaw = inverter and (settings.yaw.left:get() or -90) or (settings.yaw.right:get() or 90)
 			local rand_pct = inverter and (settings.yaw.randomize_left_amount and settings.yaw.randomize_left_amount:get() or 0)
@@ -790,7 +788,13 @@ local aa = {} do
 					if type(val) == 'string' then v = tonumber(val) or 0 else v = val end
 				end
 			end
-			if v < -30 then v = -60 elseif v > 30 then v = 60 else v = 0 end
+			if v < -30 then
+				v = -60
+			elseif v > 30 then
+				v = 60
+			else
+				v = 0
+			end
 			local jitter_val
 			if v == -60 then
 				jitter_val = inverter and -60 or 0
@@ -804,13 +808,13 @@ local aa = {} do
 		return 0, 'Off'
 	end
 
-	local function is_freestanding_rotated()
-		local me, threat = ctx.me, client_current_threat()
-		if not me or not threat or not entity_is_alive(threat) or entity_is_dormant(threat) then return false end
-		local mx, my = entity_get_origin(me)
-		local tx, ty = entity_get_origin(threat)
+	local function fs_rotated()
+		local me, threat = ctx.me, get_threat()
+		if not me or not threat or not ent_alive(threat) or ent_dormant(threat) then return false end
+		local mx, my = ent_origin(me)
+		local tx, ty = ent_origin(threat)
 		local yaw_to = math_deg(math_atan2(ty - my, tx - mx))
-		local my_yaw = entity_get_prop(me, "m_angEyeAngles[1]") or 0
+		local my_yaw = ent_prop(me, 'm_angEyeAngles[1]') or 0
 		local diff = math_abs(math_logic.normalize_yaw(yaw_to - my_yaw))
 		return diff > 50 and diff < 130
 	end
@@ -875,7 +879,7 @@ local aa = {} do
 			return
 		end
 		local chance = settings.freeze.chance:get() or 0
-		if chance > 0 and client_random_int(0, 100) <= chance then
+		if chance > 0 and rand_int(0, 100) <= chance then
 			local freeze_time = settings.freeze.time:get() or 0
 			if freeze_time > 0 then
 				ctx.freeze_active = true
@@ -887,24 +891,24 @@ local aa = {} do
 	-- Safe Head
 	local function safe_head(cmd)
 		if not menu.antiaim.safe_head:get() then return false end
-		if not ctx.me or not entity_is_alive(ctx.me) then return false end
-		local weapon = entity_get_player_weapon(ctx.me)
+		if not ctx.me or not ent_alive(ctx.me) then return false end
+		local weapon = get_wep(ctx.me)
 		if not weapon then return false end
 		if ctx.state ~= 'Air-C' then return false end
-		local weapon_class = entity_get_classname(weapon)
+		local weapon_class = get_class(weapon)
 		local knife_enabled = menu.antiaim.safe_head_states:get('Knife')
 		local zeus_enabled = menu.antiaim.safe_head_states:get('Zeus')
 		local is_knife = (weapon_class == 'CKnife')
 		local is_zeus = (weapon_class == 'CWeaponTaser')
 		if (knife_enabled and is_knife) or (zeus_enabled and is_zeus) then
 			if not ctx.manual_active then
-				safe_override(interface.refs.angles.yaw[1], '180')
-				safe_override(interface.refs.angles.yaw[2], 0)
-				safe_override(interface.refs.angles.fs_body, false)
-				safe_override(interface.refs.angles.fs, false)
-				safe_override(interface.refs.angles.edge_yaw, false)
-				safe_override(interface.refs.angles.body_yaw[1], 'Static')
-				safe_override(interface.refs.angles.body_yaw[2], 30)
+				safe_ovr(interface.refs.angles.yaw[1], '180')
+				safe_ovr(interface.refs.angles.yaw[2], 0)
+				safe_ovr(interface.refs.angles.fs_body, false)
+				safe_ovr(interface.refs.angles.fs, false)
+				safe_ovr(interface.refs.angles.edge_yaw, false)
+				safe_ovr(interface.refs.angles.body_yaw[1], 'Static')
+				safe_ovr(interface.refs.angles.body_yaw[2], 30)
 				return true
 			end
 		end
@@ -916,18 +920,18 @@ local aa = {} do
 	local vanish_duration = 96
 	local vanish_grace_ticks = 2
 	local function apply_vanish()
-		safe_override(interface.refs.angles.pitch[1], 'Custom')
-		safe_override(interface.refs.angles.pitch[2], 89)
-		safe_override(interface.refs.angles.yaw[1], '180')
-		safe_override(interface.refs.angles.yaw[2], 0)
-		safe_override(interface.refs.angles.yaw_jitter[1], 'Off')
-		safe_override(interface.refs.angles.yaw_jitter[2], 0)
-		safe_override(interface.refs.angles.fs_body, false)
-		safe_override(interface.refs.angles.fs, false)
-		safe_override(interface.refs.angles.edge_yaw, false)
-		safe_override(interface.refs.angles.body_yaw[1], 'Static')
-		safe_override(interface.refs.angles.body_yaw[2], 0)
-		safe_override(interface.refs.angles.roll, 0)
+		safe_ovr(interface.refs.angles.pitch[1], 'Custom')
+		safe_ovr(interface.refs.angles.pitch[2], 89)
+		safe_ovr(interface.refs.angles.yaw[1], '180')
+		safe_ovr(interface.refs.angles.yaw[2], 0)
+		safe_ovr(interface.refs.angles.yaw_jitter[1], 'Off')
+		safe_ovr(interface.refs.angles.yaw_jitter[2], 0)
+		safe_ovr(interface.refs.angles.fs_body, false)
+		safe_ovr(interface.refs.angles.fs, false)
+		safe_ovr(interface.refs.angles.edge_yaw, false)
+		safe_ovr(interface.refs.angles.body_yaw[1], 'Static')
+		safe_ovr(interface.refs.angles.body_yaw[2], 0)
+		safe_ovr(interface.refs.angles.roll, 0)
 	end
 
 	local function vanish()
@@ -935,7 +939,7 @@ local aa = {} do
 			ctx.vanish_trigger_count, ctx.vanish_remaining, ctx.vanish_misses = 0, 0, 0
 			return false
 		end
-		if not menu.antiaim.vanish:get() or not ctx.me or not entity_is_alive(ctx.me) then
+		if not menu.antiaim.vanish:get() or not ctx.me or not ent_alive(ctx.me) then
 			ctx.vanish_trigger_count, ctx.vanish_remaining = 0, 0
 			ctx.vanish_misses = 0
 			return false
@@ -955,11 +959,11 @@ local aa = {} do
 			return true
 		end
 
-		local me_origin = vector(entity_get_origin(ctx.me))
+		local me_origin = vector(ent_origin(ctx.me))
 		local threat, closest_dist = nil, math_huge
-		for _, enemy in ipairs(entity_get_players(true)) do
-			if entity_is_alive(enemy) and not entity_is_dormant(enemy) and not entity_get_flag(enemy, 'Occluded') then
-				local delta = vector(entity_get_origin(enemy)) - me_origin
+		for _, enemy in ipairs(get_plrs(true)) do
+			if ent_alive(enemy) and not ent_dormant(enemy) and not has_flag(enemy, 'Occluded') then
+				local delta = vector(ent_origin(enemy)) - me_origin
 				local height = -delta.z
 				local dist_sqr = delta:length2dsqr()
 				local valid_height = height >= 24 and height <= 120
@@ -989,26 +993,26 @@ local aa = {} do
 		ctx.avoid_backstab_yaw = nil
 		if not menu.antiaim.avoid_backstab:get() then return false end
 
-		local me = entity_get_local_player()
-		if not me or not entity_is_alive(me) then return false end
+		local me = get_lp()
+		if not me or not ent_alive(me) then return false end
 
-		local player_resource = entity_get_player_resource()
+		local player_resource = get_pr()
 		if not player_resource then return false end
 
-		local my_team = entity_get_prop(me, 'm_iTeamNum')
-		local my_origin = vector(entity_get_origin(me))
+		local my_team = ent_prop(me, 'm_iTeamNum')
+		local my_origin = vector(ent_origin(me))
 		local closest_delta, closest_dist_sqr = nil, math_huge
 
-		for i = 1, globals_maxplayers() do
-			if entity_get_prop(player_resource, 'm_bConnected', i) ~= 1 then goto continue end
-			if me == i or my_team == entity_get_prop(player_resource, 'm_iTeam', i) then goto continue end
-			if entity_get_prop(player_resource, 'm_bAlive', i) ~= 1 then goto continue end
+		for i = 1, max_players() do
+			if ent_prop(player_resource, 'm_bConnected', i) ~= 1 then goto continue end
+			if me == i or my_team == ent_prop(player_resource, 'm_iTeam', i) then goto continue end
+			if ent_prop(player_resource, 'm_bAlive', i) ~= 1 then goto continue end
 
-			local weapon = entity_get_player_weapon(i)
+			local weapon = get_wep(i)
 			local weapon_info = weapon and csgo_weapons(weapon)
 			if not weapon_info or weapon_info.idx == 31 or weapon_info.type ~= 'knife' then goto continue end
 
-			local delta = vector(entity_get_origin(i)) - my_origin
+			local delta = vector(ent_origin(i)) - my_origin
 			local dist_sqr = delta:lengthsqr()
 			if dist_sqr < closest_dist_sqr then
 				closest_dist_sqr = dist_sqr
@@ -1027,7 +1031,7 @@ local aa = {} do
 	local function fast_ladder(cmd)
 		if not menu.antiaim.fast_ladder:get() then return end
 		if not ctx.me or ctx.movetype ~= 9 then return end
-		local nx, ny, nz = entity_get_prop(ctx.me, "m_vecLadderNormal")
+		local nx, ny, nz = ent_prop(ctx.me, 'm_vecLadderNormal')
 		if not nx then return end
 		local want_up, want_down = cmd.in_forward == 1, cmd.in_back == 1
 		local ladder_yaw = math_deg(math_atan2(ny, nx))
@@ -1041,33 +1045,33 @@ local aa = {} do
 
 	-- Warmup AA
 	local function warmup_aa()
-		local rules = entity_get_all('CCSGameRulesProxy')[1]
-		local is_warmup = rules and entity_get_prop(rules, 'm_bWarmupPeriod') == 1
-		local are_enemies_dead = not any_enemy_alive()
-		
+		local rules = get_ents('CCSGameRulesProxy')[1]
+		local is_warmup = rules and ent_prop(rules, 'm_bWarmupPeriod') == 1
+		local are_enemies_dead = not has_enemy()
+
 		if not menu.antiaim.warmup_dead_enemy:get() or (not is_warmup and not are_enemies_dead) then
-			safe_override(interface.refs.fakelag.fl_limit, menu.antiaim.fakelag_limit:get())
+			safe_ovr(interface.refs.fakelag.fl_limit, menu.antiaim.fakelag_limit:get())
 			return false
 		end
-		
-		safe_override(interface.refs.angles.pitch[1], 'Custom')
-		safe_override(interface.refs.angles.pitch[2], 0)
-		safe_override(interface.refs.angles.yaw[1], 'Spin')
-		safe_override(interface.refs.angles.yaw[2], 45)
-		safe_override(interface.refs.angles.yaw_jitter[1], 'Off')
-		safe_override(interface.refs.angles.yaw_jitter[2], 0)
-		safe_override(interface.refs.angles.body_yaw[1], 'Static')
-		safe_override(interface.refs.angles.body_yaw[2], 1)
-		safe_override(interface.refs.fakelag.fl_limit, 1)
+
+		safe_ovr(interface.refs.angles.pitch[1], 'Custom')
+		safe_ovr(interface.refs.angles.pitch[2], 0)
+		safe_ovr(interface.refs.angles.yaw[1], 'Spin')
+		safe_ovr(interface.refs.angles.yaw[2], 45)
+		safe_ovr(interface.refs.angles.yaw_jitter[1], 'Off')
+		safe_ovr(interface.refs.angles.yaw_jitter[2], 0)
+		safe_ovr(interface.refs.angles.body_yaw[1], 'Static')
+		safe_ovr(interface.refs.angles.body_yaw[2], 1)
+		safe_ovr(interface.refs.fakelag.fl_limit, 1)
 		return true
 	end
 
 	local edge_checkbox = false
-	local function hotkeys_active()
-		safe_override(interface.refs.angles.fs, false)
-		safe_override(interface.refs.angles.edge_yaw, false)
+	local function keys_on()
+		safe_ovr(interface.refs.angles.fs, false)
+		safe_ovr(interface.refs.angles.edge_yaw, false)
 		if fs_checkbox and menu.antiaim.freestanding.hotkey:get() and not fs_disabled() then
-			safe_override(interface.refs.angles.fs, true)
+			safe_ovr(interface.refs.angles.fs, true)
 		end
 		hotkeys.min_damage = function()
 			local m = interface.refs.min_dmg[1]
@@ -1111,7 +1115,7 @@ CheatDetector = {
 		} *
 	]])
 
-	local function find_duplicate_element(array, divisor)
+	local function find_dup(array, divisor)
 		local visited = {}
 		for i = 1, #array do
 			local elem = array[i]
@@ -1131,7 +1135,7 @@ CheatDetector = {
 
 	local function detect_nl(packet, target)
 		if packet.xuid_high == 0 then return false end
-		local sig = ("%.02X"):format(ffi.cast("uint16_t*", ffi.cast("uintptr_t", packet) + 22)[0])
+		local sig = ('%.02X'):format(ffi.cast('uint16_t*', ffi.cast('uintptr_t', packet) + 22)[0])
 		if sig == CheatDetector.current_nl_signature then
 			CheatDetector.storage.nl.sig_count[target] = (CheatDetector.storage.nl.sig_count[target] or 0) + 1
 			if CheatDetector.storage.nl.sig_count[target] > 24 then
@@ -1145,7 +1149,7 @@ CheatDetector = {
 		if not CheatDetector.storage.nl.data[target] then CheatDetector.storage.nl.data[target] = {} end
 		table.insert(CheatDetector.storage.nl.data[target], packet.xuid_high)
 		if #CheatDetector.storage.nl.data[target] > 24 then
-			if find_duplicate_element(CheatDetector.storage.nl.data[target], 4) and packet.xuid_high ~= 0 then
+			if find_dup(CheatDetector.storage.nl.data[target], 4) and packet.xuid_high ~= 0 then
 				CheatDetector.current_nl_signature = sig
 				CheatDetector.storage.nl.data[target] = {}
 				return true
@@ -1156,7 +1160,7 @@ CheatDetector = {
 	end
 
 	local function detect_gs(packet, target)
-		local sig = ("%.02X"):format(ffi.cast("uint16_t*", ffi.cast("uintptr_t", packet) + 22)[0])
+		local sig = ('%.02X'):format(ffi.cast('uint16_t*', ffi.cast('uintptr_t', packet) + 22)[0])
 		local seq_bytes = string.sub(tostring(packet.sequence_bytes), 1, 4)
 		if not CheatDetector.storage.gs[target] then
 			CheatDetector.storage.gs[target] = { repeated = 0, packet = sig, bytes = seq_bytes }
@@ -1180,9 +1184,9 @@ CheatDetector = {
 		gs = detect_gs
 	}
 
-	client_set_event_callback('voice', function(event)
+	on_event('voice', function(event)
 		local packet = ffi.cast(voice_data_t, event.data)
-		local target = (ffi.cast("char*", packet) + 8)[0] + 1
+		local target = (ffi.cast('char*', packet) + 8)[0] + 1
 		if not CheatDetector.users[target] then CheatDetector.users[target] = {} end
 		local user = CheatDetector.users[target]
 		for cheat_id, detector in pairs(detector_table) do
@@ -1194,9 +1198,9 @@ CheatDetector = {
 		end
 	end)
 
-	client_set_event_callback('player_connect_full', function(event)
+	on_event('player_connect_full', function(event)
 		local target = client.userid_to_entindex(event.userid)
-		if target == entity_get_local_player() then
+		if target == get_lp() then
 			CheatDetector.users = {}
 			CheatDetector.cache = {}
 			CheatDetector.storage = {
@@ -1219,25 +1223,25 @@ CheatDetector = {
 			if tp == 'default' or tp == '\aC8C8C8FFdefault' then return '\aC8C8C8FFdefault' end
 			return tp
 		end
-		local target = client_current_threat()
-		if target and entity_is_alive(target) then
+		local target = get_threat()
+		if target and ent_alive(target) then
 			local d = CheatDetector.get_cheat(target)
 			if d == 'nl' then return '\aC1C1C1FFnever\a0095B9FFlose' end
 			if d == 'gs' then return '\aC1C1C1FFgame\a9FCA2BFFsense' end
 			ctx.cheat_cache = ctx.cheat_cache or {}
-			ctx.cheat_cache[target] = ctx.cheat_cache[target] or (client_random_int(1,2)==1 and '\aC1C1C1FFgame\a9FCA2BFFsense' or '\aC1C1C1FFnever\a0095B9FFlose')
+			ctx.cheat_cache[target] = ctx.cheat_cache[target] or (rand_int(1,2)==1 and '\aC1C1C1FFgame\a9FCA2BFFsense' or '\aC1C1C1FFnever\a0095B9FFlose')
 			ctx.last_random_preset = ctx.cheat_cache[target]
 			ctx.last_random_target = target
 			return ctx.cheat_cache[target]
 		end
-		ctx.no_target_cheat = ctx.no_target_cheat or (client_random_int(1,2)==1 and '\aC1C1C1FFgame\a9FCA2BFFsense' or '\aC1C1C1FFnever\a0095B9FFlose')
+		ctx.no_target_cheat = ctx.no_target_cheat or (rand_int(1,2)==1 and '\aC1C1C1FFgame\a9FCA2BFFsense' or '\aC1C1C1FFnever\a0095B9FFlose')
 		ctx.last_random_preset = ctx.no_target_cheat
 		return ctx.no_target_cheat
 	end
 
 	function get_settings(state, cheat)
 		local function is_def(c) return c == 'default' or c == '\aC8C8C8FFdefault' end
-		local function get_def(s) 
+		local function get_def(s)
 			local b = menu.antiaim.cheat_builder[s]
 			if not b then return nil end
 			return b['\aC8C8C8FFdefault'] or b['default']
@@ -1274,13 +1278,13 @@ CheatDetector = {
 		if s then return s end
 		return get_def(state)
 	end
-	
+
 	_G.get_target_cheat = get_target_cheat
 	_G.get_settings = get_settings
 
-	local function anti_aim_setup_command(cmd)
+	local function aa_cmd(cmd)
 		if menu.antiaim.mode:get() == 'Defensive' then return end
-		safe_override(interface.refs.angles.enabled, true)
+		safe_ovr(interface.refs.angles.enabled, true)
 
 		local state = ctx.movement_state or ctx.state
 		if not state then return end
@@ -1311,69 +1315,69 @@ CheatDetector = {
 		if ctx.freeze_active and not ctx.manual_active then return end
 
 		if avoid_bs then
-			safe_override(interface.refs.angles.body_yaw[1], 'Opposite')
-			safe_override(interface.refs.angles.body_yaw[2], 60)
-			safe_override(interface.refs.angles.yaw_base, 'At targets')
-			safe_override(interface.refs.angles.yaw[1], 'Static')
-			safe_override(interface.refs.angles.yaw[2], ctx.avoid_backstab_yaw)
-			safe_override(interface.refs.angles.fs, false)
-			safe_override(interface.refs.angles.edge_yaw, false)
-			safe_override(interface.refs.angles.fs_body, false)
-			safe_override(interface.refs.angles.roll, 0)
+			safe_ovr(interface.refs.angles.body_yaw[1], 'Opposite')
+			safe_ovr(interface.refs.angles.body_yaw[2], 60)
+			safe_ovr(interface.refs.angles.yaw_base, 'At targets')
+			safe_ovr(interface.refs.angles.yaw[1], 'Static')
+			safe_ovr(interface.refs.angles.yaw[2], ctx.avoid_backstab_yaw)
+			safe_ovr(interface.refs.angles.fs, false)
+			safe_ovr(interface.refs.angles.edge_yaw, false)
+			safe_ovr(interface.refs.angles.fs_body, false)
+			safe_ovr(interface.refs.angles.roll, 0)
 			return
 		end
 
 		local inverter = ctx.aa_tickcount % 2 == 0
-		safe_override(interface.refs.angles.pitch[1], 'Down')
-		safe_override(interface.refs.angles.yaw_base, manual_yaw ~= 0 and 'Local view' or 'At targets')
-		safe_override(interface.refs.angles.yaw[1], '180')
-		safe_override(interface.refs.angles.yaw[2], yaw_update(settings, inverter, manual_yaw))
+		safe_ovr(interface.refs.angles.pitch[1], 'Down')
+		safe_ovr(interface.refs.angles.yaw_base, manual_yaw ~= 0 and 'Local view' or 'At targets')
+		safe_ovr(interface.refs.angles.yaw[1], '180')
+		safe_ovr(interface.refs.angles.yaw[2], yaw_update(settings, inverter, manual_yaw))
 
 		local by_val, by_type
 		by_val, by_type = body_yaw(settings, inverter)
-		if fs_checkbox and menu.antiaim.freestanding.hotkey:get() and not fs_disabled() and is_freestanding_rotated() then
+		if fs_checkbox and menu.antiaim.freestanding.hotkey:get() and not fs_disabled() and fs_rotated() then
 			local fs = get_settings('Freestanding', cheat)
 			if fs and fs.enabled and fs.enabled:get() then
-					safe_override(interface.refs.angles.yaw[2], yaw_update(fs, inverter, manual_yaw))
+					safe_ovr(interface.refs.angles.yaw[2], yaw_update(fs, inverter, manual_yaw))
 					by_val, by_type = body_yaw(fs, inverter)
 				else
 					by_val, by_type = 60, 'Static'
 				end
 			end
 
-		safe_override(interface.refs.angles.body_yaw[1], by_type ~= 'Off' and by_type or 'Off')
+		safe_ovr(interface.refs.angles.body_yaw[1], by_type ~= 'Off' and by_type or 'Off')
 		if by_type ~= 'Off' then
-			safe_override(interface.refs.angles.body_yaw[2], by_val)
+			safe_ovr(interface.refs.angles.body_yaw[2], by_val)
 		end
 
 		if ctx.manual_active then
-			safe_override(interface.refs.angles.yaw[1], '180')
-			safe_override(interface.refs.angles.yaw[2], manual_yaw)
-			safe_override(interface.refs.angles.yaw_jitter[1], 'Off')
-			safe_override(interface.refs.angles.yaw_jitter[2], 0)
-			safe_override(interface.refs.angles.body_yaw[1], 'Static')
-			safe_override(interface.refs.angles.body_yaw[2], 60)
-			safe_override(interface.refs.angles.fs, false)
-			safe_override(interface.refs.angles.edge_yaw, false)
+			safe_ovr(interface.refs.angles.yaw[1], '180')
+			safe_ovr(interface.refs.angles.yaw[2], manual_yaw)
+			safe_ovr(interface.refs.angles.yaw_jitter[1], 'Off')
+			safe_ovr(interface.refs.angles.yaw_jitter[2], 0)
+			safe_ovr(interface.refs.angles.body_yaw[1], 'Static')
+			safe_ovr(interface.refs.angles.body_yaw[2], 60)
+			safe_ovr(interface.refs.angles.fs, false)
+			safe_ovr(interface.refs.angles.edge_yaw, false)
 		end
-		hotkeys_active()
+		keys_on()
 	end
-	
-	client_set_event_callback('pre_predict_command', function()
-		local me = entity_get_local_player()
-		if me then pre_flags = entity_get_prop(me, 'm_fFlags') or 0 end
+
+	on_event('pre_predict_command', function()
+		local me = get_lp()
+		if me then pre_flags = ent_prop(me, 'm_fFlags') or 0 end
 	end)
 
-	client_set_event_callback('predict_command', function()
-		local me = entity_get_local_player()
-		if me then post_flags = entity_get_prop(me, 'm_fFlags') or 0 end
+	on_event('predict_command', function()
+		local me = get_lp()
+		if me then post_flags = ent_prop(me, 'm_fFlags') or 0 end
 	end)
 
-	client_set_event_callback('setup_command', function(cmd)
+	on_event('setup_command', function(cmd)
 		update_ctx(cmd)
-		if not ctx.me or not entity_is_alive(ctx.me) then return end
+		if not ctx.me or not ent_alive(ctx.me) then return end
 
-		hotkeys_active()
+		keys_on()
 		local safe_head_active = safe_head(cmd)
 		ctx.safe_head_active = safe_head_active
 		local vanish_active = vanish()
@@ -1381,12 +1385,12 @@ CheatDetector = {
 		local warmup_active = warmup_aa()
 		ctx.warmup_active = warmup_active
 		fast_ladder(cmd)
-		if cmd.in_attack == 1 and (is_double_tap() or is_on_shot_aa()) then ctx.exploit_tick = 0 end
+		if cmd.in_attack == 1 and (is_double_tap() or is_hs()) then ctx.exploit_tick = 0 end
 
-		if not safe_head_active and not vanish_active and not warmup_active then anti_aim_setup_command(cmd) end
+		if not safe_head_active and not vanish_active and not warmup_active then aa_cmd(cmd) end
 	end)
 
-	client_set_event_callback('level_init', function()
+	on_event('level_init', function()
 		max_tickbase = 0
 		ctx.aa_tickcount = 0
 		ctx.nl_cycle_counter = 0
@@ -1396,372 +1400,375 @@ CheatDetector = {
 		ctx.no_target_cheat = nil
 	end)
 
-	client_set_event_callback('round_start', function()
+	on_event('round_start', function()
 		CheatDetector.cache = {}
 		ctx.cheat_cache = {}
 		ctx.no_target_cheat = nil
 	end)
 
-	client_set_event_callback("shutdown", function()
+	on_event('shutdown', function()
 		pui.traverse(interface.refs, function(e)
 			if e and e.override then pcall(function() e:override(nil) end) end
 		end)
-		local me = entity_get_local_player()
-		if me then for i = 0, 11 do entity_set_prop(me, "m_flPoseParameter", 0, i) end end
+		local me = get_lp()
+		if me then for i = 0, 11 do set_ent_prop(me, 'm_flPoseParameter', 0, i) end end
 	end)
 
 end
 
 client.set_event_callback('paint_ui', function()
-    if not ui.is_menu_open() then return end
-    pui.traverse(interface.refs.angles, function(e, p) 
-        if e and e.set_visible then pcall(function() e:set_visible(false) end) end
-    end)
-    pui.traverse(interface.refs.fakelag, function(e, p) 
-        if e and e.set_visible then pcall(function() e:set_visible(false) end) end
-    end)
-    pui.traverse(interface.refs.other, function(e, p)
-        if e and e.set_visible then pcall(function() e:set_visible(false) end) end
-    end)
-    local builder = menu.shared.tab:get() == '• Anti-Aimbot ' and menu.antiaim.mode:get() == 'Builder'
-    for _, ref in pairs(interface.refs.other.onshot) do
-        if ref and ref.set_visible then ref:set_visible(builder) end
-        if ref and ref.hotkey and ref.hotkey.set_visible then ref.hotkey:set_visible(builder) end
-    end
+	if not ui.is_menu_open() then return end
+	pui.traverse(interface.refs.angles, function(e, p)
+		if e and e.set_visible then pcall(function() e:set_visible(false) end) end
+	end)
+	pui.traverse(interface.refs.fakelag, function(e, p)
+		if e and e.set_visible then pcall(function() e:set_visible(false) end) end
+	end)
+	pui.traverse(interface.refs.other, function(e, p)
+		if e and e.set_visible then pcall(function() e:set_visible(false) end) end
+	end)
+	local builder = menu.shared.tab:get() == '• Anti-Aimbot ' and menu.antiaim.mode:get() == 'Builder'
+	for _, ref in pairs(interface.refs.other.onshot) do
+		if ref and ref.set_visible then ref:set_visible(builder) end
+		if ref and ref.hotkey and ref.hotkey.set_visible then ref.hotkey:set_visible(builder) end
+	end
 end)
 
 -- cfg system
 local config_system = {} do
-    local DB_KEY = 'umbrella'
-    local DB = database.read(DB_KEY) or {}
-    local cfg_info = { id = 0 }
-    local ui_cache = nil
+	local DB_KEY = 'umbrella'
+	local DB = database.read(DB_KEY) or {}
+	local cfg_info = { id = 0 }
+	local ui_cache = nil
 
-    local function get_ui_elements()
-        if ui_cache then return ui_cache end
-        
-        local elements = {}
-        local function collect(tbl, prefix)
-            if type(tbl) ~= 'table' then return end
-            for k, v in pairs(tbl) do
-                if type(v) == 'table' then
-                    if v.get and v.set then
-                        local ok, val = pcall(v.get, v)
-                        if ok and val ~= nil and type(val) ~= "function" then
-                            elements[prefix and (prefix .. '.' .. k) or k] = v
-                        end
-                    else
-                        collect(v, prefix and (prefix .. '.' .. k) or k)
-                    end
-                end
-            end
-        end
-        
-        collect(menu)
-        ui_cache = elements
-        return elements
-    end
+	local function ui_items()
+		if ui_cache then return ui_cache end
 
-    local function get_config_names()
-        local names = {}
-        for i, config in ipairs(DB) do
-            names[i] = config.name or ('Config ' .. i)
-        end
-        return names
-    end
+		local elements = {}
+		local function collect(tbl, prefix)
+			if type(tbl) ~= 'table' then return end
+			for k, v in pairs(tbl) do
+				if type(v) == 'table' then
+					if v.get and v.set then
+						local ok, val = pcall(v.get, v)
+						if ok and val ~= nil and type(val) ~= 'function' then
+							elements[prefix and (prefix .. '.' .. k) or k] = v
+						end
+					else
+						collect(v, prefix and (prefix .. '.' .. k) or k)
+					end
+				end
+			end
+		end
 
-    local function upd_list(listbox)
-        local names = get_config_names()
-        listbox:update(#names > 0 and names or {'No configs'})
-        return names
-    end
+		collect(menu)
+		ui_cache = elements
+		return elements
+	end
 
-    local function update_selection(listbox, selected_label, name_input)
-        local idx = listbox.value
-        if idx and idx >= 0 and DB[idx + 1] then
-            local cfg = DB[idx + 1]
-            cfg_info.id = idx + 1
-            selected_label:set('Selected: \v' .. cfg.name)
-            name_input:set(cfg.name)
-        else
-            cfg_info.id = 0
-            selected_label:set('Selected: \vNothing')
-            name_input:set('')
-        end
-    end
+	local function cfg_names()
+		local names = {}
+		for i, config in ipairs(DB) do
+			names[i] = config.name or ('Config ' .. i)
+		end
+		return names
+	end
 
-    local function save_config(name, settings)
-        if name == '' then name = 'Untitled' end
-        
-        local existing_id = nil
-        for i, cfg in ipairs(DB) do
-            if cfg.name == name then
-                existing_id = i
-                break
-            end
-        end
-        
-        if existing_id then
-            DB[existing_id].settings = settings
-        else
-            table.insert(DB, {name = name, settings = settings})
-        end
-        
-        database.write(DB_KEY, DB)
-        database.flush()
-        return name
-    end
+	local function upd_list(listbox)
+		local names = cfg_names()
+		listbox:update(#names > 0 and names or {'No configs'})
+		return names
+	end
 
-    local depend_cond = {
-        {menu.shared.tab, '• User Section '},
-        {menu.sectionTabs, 'Configs '}
-    }
+	local function upd_sel(listbox, selected_label, name_input)
+		local idx = listbox.value
+		if idx and idx >= 0 and DB[idx + 1] then
+			local cfg = DB[idx + 1]
+			cfg_info.id = idx + 1
+			selected_label:set('Selected: \v' .. cfg.name)
+			name_input:set(cfg.name)
+		else
+			cfg_info.id = 0
+			selected_label:set('Selected: \vNothing')
+			name_input:set('')
+		end
+	end
 
-    local config_list = interface.group_aa:listbox('Configs', 
-        #DB > 0 and get_config_names() or {'No configs'})
-        :depend(depend_cond[1], depend_cond[2])
+	local function save_config(name, settings)
+		if name == '' then name = 'Untitled' end
 
-    local selected = interface.group_aa:label('Selected: \vNothing')
-        :depend(depend_cond[1], depend_cond[2])
+		local existing_id = nil
+		for i, cfg in ipairs(DB) do
+			if cfg.name == name then
+				existing_id = i
+				break
+			end
+		end
 
-    local cfg_name = interface.group_aa:textbox('Name config')
-        :depend(depend_cond[1], depend_cond[2])
+		if existing_id then
+			DB[existing_id].settings = settings
+		else
+			table.insert(DB, {name = name, settings = settings})
+		end
 
-    -- Load
-    interface.group_aa:button('\v \rLoad', function()
-        if cfg_info.id < 1 or cfg_info.id > #DB then
-            print('No config selected')
-            return
-        end
+		database.write(DB_KEY, DB)
+		database.flush()
+		return name
+	end
 
-        local config = DB[cfg_info.id]
-        local ui_elements = get_ui_elements()
+	local depend_cond = {
+		{menu.shared.tab, '• User Section '},
+		{menu.sectionTabs, 'Configs '}
+	}
 
-        for name, value in pairs(config.settings or {}) do
-            local element = ui_elements[name]
-            if not element or not element.set then goto continue end
-            element:set(value)
-            ::continue::
-        end
+	local config_list = interface.group_aa:listbox('Configs',
+		#DB > 0 and cfg_names() or {'No configs'})
+		:depend(depend_cond[1], depend_cond[2])
 
-        print('Config loaded: ' .. config.name)
-    end):depend(depend_cond[1], depend_cond[2])
+	local selected = interface.group_aa:label('Selected: \vNothing')
+		:depend(depend_cond[1], depend_cond[2])
 
-    -- Save
-    interface.group_aa:button('\v \rSave', function()
-        local name = cfg_name:get():match('^%s*(.-)%s*$') or 'Untitled'
-        local settings = {}
-        local ui_elements = get_ui_elements()
+	local cfg_name = interface.group_aa:textbox('Name config')
+		:depend(depend_cond[1], depend_cond[2])
 
-        for element_name, element in pairs(ui_elements) do
-            if element and element.get then
-                local v = {element:get()}
-                if #v > 0 then
-                    if #v == 2 and type(v[2]) == 'number' then
-                        settings[element_name] = v[2]
-                    else
-                        settings[element_name] = #v > 1 and v or v[1]
-                    end
-                end
-            end
-        end
-        
-        local saved_name = save_config(name, settings)
-        local names = upd_list(config_list)
-        
-        for i, cfg in ipairs(DB) do
-            if cfg.name == saved_name then
-                config_list.value = i - 1
-                update_selection(config_list, selected, cfg_name)
-                break
-            end
-        end
-        
-        print('Config saved: ' .. saved_name)
-    end):depend(depend_cond[1], depend_cond[2])
+	-- Load
+	interface.group_aa:button('\v \rLoad', function()
+		if cfg_info.id < 1 or cfg_info.id > #DB then
+			print('No config selected')
+			return
+		end
 
-    -- Delete button
-    interface.group_aa:button('\v \rDelete', function()
-        if cfg_info.id < 1 or cfg_info.id > #DB then 
-            print('No config to delete') 
-            return 
-        end
-        
-        local name = DB[cfg_info.id].name
-        table.remove(DB, cfg_info.id)
-        database.write(DB_KEY, DB)
-        database.flush()
-        
-        upd_list(config_list)
-        cfg_info.id = 0
-        selected:set('Selected: \vNothing')
-        cfg_name:set('')
-        
-        print('Config deleted: ' .. name)
-    end):depend(depend_cond[1], depend_cond[2])
+		local config = DB[cfg_info.id]
+		local ui_elements = ui_items()
 
-    -- Export button
-    interface.group_aa:button('\v \rExport', function()
-        if cfg_info.id < 1 or cfg_info.id > #DB then 
-            print('No config to export') 
-            return 
-        end
-        
-        if not (clipboard and base64 and msgpack) then
-            print('Export not available')
-            return
-        end
-        
-        local config = DB[cfg_info.id]
-        clipboard.set(base64.encode(msgpack.pack(config)))
-        print('Config exported: ' .. config.name)
-    end):depend(depend_cond[1], depend_cond[2])
+		for name, value in pairs(config.settings or {}) do
+			local element = ui_elements[name]
+			if not element or not element.set then goto continue end
+			element:set(value)
+			::continue::
+		end
 
-    -- Import button
-    interface.group_aa:button('\v \rImport', function()
-        if not (clipboard and base64 and msgpack) then
-            print('Import not available')
-            return
-        end
-        
-        local encoded = clipboard.get()
-        if not encoded or encoded == '' then 
-            print('Clipboard empty') 
-            return 
-        end
-        
-        local ok, config = pcall(function()
-            return msgpack.unpack(base64.decode(encoded))
-        end)
-        
-        if not ok or type(config) ~= 'table' or not config.settings then
-            local ok2, decoded = pcall(function()
-                return msgpack.unpack(base64.decode(encoded))
-            end)
-            
-            if ok2 and decoded then 
-                config = {name = 'Imported', settings = decoded}
-            else
-                print('Invalid config')
-                return
-            end
-        end
-        
-        local base_name = config.name or 'Imported'
-        local name = base_name
-        local counter = 1
-        
-        while true do
-            local exists = false
-            for _, existing in ipairs(DB) do
-                if existing.name == name then 
-                    exists = true 
-                    break 
-                end
-            end
-            
-            if not exists then break end
-            name = base_name .. ' (' .. counter .. ')'
-            counter = counter + 1
-        end
-        
-        config.name = name
-        table.insert(DB, config)
-        database.write(DB_KEY, DB)
-        database.flush()
-        
-        upd_list(config_list)
-        print('Config imported: ' .. name)
-    end):depend(depend_cond[1], depend_cond[2])
+		print('Config loaded: ' .. config.name)
+	end):depend(depend_cond[1], depend_cond[2])
 
-    config_list:set_callback(function(item)
-        update_selection(item, selected, cfg_name)
-    end)
+	-- Save
+	interface.group_aa:button('\v \rSave', function()
+		local name = cfg_name:get():match('^%s*(.-)%s*$') or 'Untitled'
+		local settings = {}
+		local ui_elements = ui_items()
 
-    local last_db = #DB
-    client.set_event_callback('paint_ui', function()
-        if not ui.is_menu_open() then return end
-        
-        local current = #DB
-        if current ~= last_db then
-            upd_list(config_list)
-            last_db = current
-            ui_cache = nil
-        end
-    end)
+		for element_name, element in pairs(ui_elements) do
+			if element and element.get then
+				local v = {element:get()}
+				if #v > 0 then
+					if #v == 2 and type(v[2]) == 'number' then
+						settings[element_name] = v[2]
+					else
+						settings[element_name] = #v > 1 and v or v[1]
+					end
+				end
+			end
+		end
+
+		local saved_name = save_config(name, settings)
+		local names = upd_list(config_list)
+
+		for i, cfg in ipairs(DB) do
+			if cfg.name == saved_name then
+				config_list.value = i - 1
+				upd_sel(config_list, selected, cfg_name)
+				break
+			end
+		end
+
+		print('Config saved: ' .. saved_name)
+	end):depend(depend_cond[1], depend_cond[2])
+
+	-- Delete button
+	interface.group_aa:button('\v \rDelete', function()
+		if cfg_info.id < 1 or cfg_info.id > #DB then
+			print('No config to delete')
+			return
+		end
+
+		local name = DB[cfg_info.id].name
+		table.remove(DB, cfg_info.id)
+		database.write(DB_KEY, DB)
+		database.flush()
+
+		upd_list(config_list)
+		cfg_info.id = 0
+		selected:set('Selected: \vNothing')
+		cfg_name:set('')
+
+		print('Config deleted: ' .. name)
+	end):depend(depend_cond[1], depend_cond[2])
+
+	-- Export button
+	interface.group_aa:button('\v \rExport', function()
+		if cfg_info.id < 1 or cfg_info.id > #DB then
+			print('No config to export')
+			return
+		end
+
+		if not (clipboard and base64 and msgpack) then
+			print('Export not available')
+			return
+		end
+
+		local config = DB[cfg_info.id]
+		clipboard.set(base64.encode(msgpack.pack(config)))
+		print('Config exported: ' .. config.name)
+	end):depend(depend_cond[1], depend_cond[2])
+
+	-- Import button
+	interface.group_aa:button('\v \rImport', function()
+		if not (clipboard and base64 and msgpack) then
+			print('Import not available')
+			return
+		end
+
+		local encoded = clipboard.get()
+		if not encoded or encoded == '' then
+			print('Clipboard empty')
+			return
+		end
+
+		local ok, config = pcall(function()
+			return msgpack.unpack(base64.decode(encoded))
+		end)
+
+		if not ok or type(config) ~= 'table' or not config.settings then
+			local ok2, decoded = pcall(function()
+				return msgpack.unpack(base64.decode(encoded))
+			end)
+
+			if ok2 and decoded then
+				config = {name = 'Imported', settings = decoded}
+			else
+				print('Invalid config')
+				return
+			end
+		end
+
+		local base_name = config.name or 'Imported'
+		local name = base_name
+		local counter = 1
+
+		while true do
+			local exists = false
+			for _, existing in ipairs(DB) do
+				if existing.name == name then
+					exists = true
+					break
+				end
+			end
+
+			if not exists then break end
+			name = base_name .. ' (' .. counter .. ')'
+			counter = counter + 1
+		end
+
+		config.name = name
+		table.insert(DB, config)
+		database.write(DB_KEY, DB)
+		database.flush()
+
+		upd_list(config_list)
+		print('Config imported: ' .. name)
+	end):depend(depend_cond[1], depend_cond[2])
+
+	config_list:set_callback(function(item)
+		upd_sel(item, selected, cfg_name)
+	end)
+
+	local last_db = #DB
+	client.set_event_callback('paint_ui', function()
+		if not ui.is_menu_open() then return end
+
+		local current = #DB
+		if current ~= last_db then
+			upd_list(config_list)
+			last_db = current
+			ui_cache = nil
+		end
+	end)
 end
 
 do
-    local buy_cvar, original_buy = cvar.cl_use_opens_buy_menu, nil
-    local plant_enabled, aa_blocked = false, false
-    local use_classes = {
-        CHostage = true, CHostageCarriableProp = true, CPropDoorRotating = true,
-        CFuncDoor = true, CFuncDoorRotating = true, CFuncButton = true,
-        CFuncRotButton = true, CBaseButton = true, CAK47 = true, CDEagle = true
-    }
-    local function set_aa_blocked(blocked)
-        if aa_blocked == blocked then return end
-        aa_blocked = blocked
-        if blocked then safe_override(interface.refs.angles.enabled, false)
-        else safe_override(interface.refs.angles.enabled, nil) end
-    end
-    local function restore_buy()
-        if original_buy == nil then return end
-        buy_cvar:set_int(original_buy)
-        original_buy = nil
-    end
-    local function sync_fixes()
-        plant_enabled = has_multiselect_option(menu.misc.use_fixes, 'Fix E plant')
-        if not plant_enabled then set_aa_blocked(false) end
-        if buy_cvar and has_multiselect_option(menu.misc.use_fixes, 'Fix E buy') then
-            if original_buy == nil then original_buy = buy_cvar:get_int() end
-            buy_cvar:set_int(0)
-        else restore_buy() end
-    end
-    local function has_use_target(me)
-        local using = entity_get_prop(me, 'm_hUseEntity')
-        if using and using > 0 and using < 4096 and entity_get_classname(using) then return true end
-        local x, y, z = client_eye_position()
-        if x == nil or y == nil or z == nil then return true end
-        local pitch, yaw = client_camera_angles()
-        pitch, yaw = math_rad(pitch), math_rad(yaw)
-        local cp = math_cos(pitch)
-        local _, target = client_trace_line(me, x, y, z,
-            x + cp * math_cos(yaw) * 96, y + cp * math_sin(yaw) * 96, z - math_sin(pitch) * 96)
-        if target == nil then return true end
-        if target <= 0 then return false end
-        local class = entity_get_classname(target)
-        return class == nil or use_classes[class] == true or class:find('Weapon', 1, true) ~= nil
-    end
-    local function should_block_plant(cmd)
-        if not plant_enabled or cmd.in_use ~= 1 then return false end
-        local me = entity_get_local_player()
-        if not me or not entity_is_alive(me) then return false end
-        if entity_get_prop(me, 'm_iTeamNum') ~= 2 or entity_get_prop(me, 'm_bInBombZone') ~= 1 then return false end
-        if has_use_target(me) then return false end
-        for i = 0, 63 do
-            local weapon = entity_get_prop(me, 'm_hMyWeapons', i)
-            if weapon and entity_get_classname(weapon) == 'CC4' then return true end
-        end
-        return false
-    end
-    menu.misc.use_fixes:set_callback(sync_fixes, true)
-    client_set_event_callback('level_init', sync_fixes)
-    client_set_event_callback('round_prestart', function() set_aa_blocked(false) end)
-    client_set_event_callback('shutdown', function() restore_buy(); set_aa_blocked(false) end)
-    client_set_event_callback('setup_command', function(cmd)
-        local blocked = should_block_plant(cmd)
-        set_aa_blocked(blocked)
-        if not blocked then return end
-        cmd.in_use = 0
-        if cmd.buttons ~= nil then cmd.buttons = bit_band(cmd.buttons, bit.bnot(32)) end
-    end)
+	local buy_cvar, original_buy = cvar.cl_use_opens_buy_menu, nil
+	local plant_enabled, aa_blocked = false, false
+	local use_classes = {
+		CHostage = true, CHostageCarriableProp = true, CPropDoorRotating = true,
+		CFuncDoor = true, CFuncDoorRotating = true, CFuncButton = true,
+		CFuncRotButton = true, CBaseButton = true, CAK47 = true, CDEagle = true
+	}
+	local function block_aa(blocked)
+		if aa_blocked == blocked then return end
+		aa_blocked = blocked
+		if blocked then safe_ovr(interface.refs.angles.enabled, false)
+		else safe_ovr(interface.refs.angles.enabled, nil) end
+	end
+	local function restore_buy()
+		if original_buy == nil then return end
+		buy_cvar:set_int(original_buy)
+		original_buy = nil
+	end
+	local function sync_fixes()
+		plant_enabled = has_multiselect_option(menu.misc.use_fixes, 'Fix E plant')
+		if not plant_enabled then block_aa(false) end
+		if buy_cvar and has_multiselect_option(menu.misc.use_fixes, 'Fix E buy') then
+			if original_buy == nil then original_buy = buy_cvar:get_int() end
+			buy_cvar:set_int(0)
+		else restore_buy() end
+	end
+	local function use_target(me)
+		local using = ent_prop(me, 'm_hUseEntity')
+		if using and using > 0 and using < 4096 and get_class(using) then return true end
+		local x, y, z = eye_pos()
+		if x == nil or y == nil or z == nil then return true end
+		local pitch, yaw = cam_angles()
+		pitch, yaw = math_rad(pitch), math_rad(yaw)
+		local cp = math_cos(pitch)
+		local _, target = trace_ln(me, x, y, z,
+			x + cp * math_cos(yaw) * 96, y + cp * math_sin(yaw) * 96, z - math_sin(pitch) * 96)
+		if target == nil then return true end
+		if target <= 0 then return false end
+		local class = get_class(target)
+		return class == nil or use_classes[class] == true or class:find('Weapon', 1, true) ~= nil
+	end
+	local function block_plant(cmd)
+		if not plant_enabled or cmd.in_use ~= 1 then return false end
+		local me = get_lp()
+		if not me or not ent_alive(me) then return false end
+		if ent_prop(me, 'm_iTeamNum') ~= 2 or ent_prop(me, 'm_bInBombZone') ~= 1 then return false end
+		if use_target(me) then return false end
+		for i = 0, 63 do
+			local weapon = ent_prop(me, 'm_hMyWeapons', i)
+			if weapon and get_class(weapon) == 'CC4' then return true end
+		end
+		return false
+	end
+	menu.misc.use_fixes:set_callback(sync_fixes, true)
+	on_event('level_init', sync_fixes)
+	on_event('round_prestart', function() block_aa(false) end)
+	on_event('shutdown', function()
+		restore_buy()
+		block_aa(false)
+	end)
+	on_event('setup_command', function(cmd)
+		local blocked = block_plant(cmd)
+		block_aa(blocked)
+		if not blocked then return end
+		cmd.in_use = 0
+		if cmd.buttons ~= nil then cmd.buttons = bit_band(cmd.buttons, bit.bnot(32)) end
+	end)
 end
 
 client.set_event_callback('setup_command', function(e)
-    if ui.is_menu_open() and bit.band(e.buttons, 1) == 1 then
-        e.buttons = bit.band(e.buttons, bit.bnot(1))
-    end
+	if ui.is_menu_open() and bit.band(e.buttons, 1) == 1 then
+		e.buttons = bit.band(e.buttons, bit.bnot(1))
+	end
 end)
 
 local visuals = {} do
@@ -1876,62 +1883,62 @@ local visuals = {} do
 		end
 		menu.visuals.aspect_ratio_dist:set_callback(function(s) set(menu.visuals.aspect_ratio:get() and s:get() or 100) end)
 		menu.visuals.aspect_ratio:set_callback(function(c) set(c:get() and menu.visuals.aspect_ratio_dist:get() or 100) end)
-		client_set_event_callback('shutdown', function() r_aspectratio:set_float(default) end)
+		on_event('shutdown', function() r_aspectratio:set_float(default) end)
 	end
 
 	-- watermarks
 	local crosshair_anim = { scope = 0, charge_value = 0, charging_text_alpha = 0, last_state = '', grad_offset = 0, state_anim = 0 }
-    local state_map = { ['Air']='in aerobic', ['Air-C']='in aerocrouch', ['Duck']='in duck', ['Duck-M']='in duckmove', ['Standing']='standing', ['Running']='running', ['Slow-Walk']='slow-walk', ['Freestanding']='freestanding' }
-    local instant_states = { ['safe head']=true, vanish=true, troll=true }
-    local text_cache, glyph_widths = {}, {}
-    local frame_scale = 1
+	local state_map = { ['Air']='in aerobic', ['Air-C']='in aerocrouch', ['Duck']='in duck', ['Duck-M']='in duckmove', ['Standing']='standing', ['Running']='running', ['Slow-Walk']='slow-walk', ['Freestanding']='freestanding' }
+	local instant_states = { ['safe head']=true, vanish=true, troll=true }
+	local text_cache, glyph_widths = {}, {}
+	local frame_scale = 1
 
-    local function measure(text)
-        local cached = text_cache[text]
-        if cached then return cached end
-        cached = { width = renderer.measure_text('b', text), glyphs = {} }
-        local spread_divisor = math_max(1, #text - 1)
-        for i = 1, #text do
-            local ch = text:sub(i, i)
-            if glyph_widths[ch] == nil then glyph_widths[ch] = renderer.measure_text('b', ch) end
-            cached.glyphs[i] = { char = ch, width = glyph_widths[ch], spread = (i - 1) / spread_divisor * 0.85 }
-        end
-        text_cache[text] = cached
-        return cached
-    end
+	local function measure(text)
+		local cached = text_cache[text]
+		if cached then return cached end
+		cached = { width = renderer.measure_text('b', text), glyphs = {} }
+		local spread_divisor = math_max(1, #text - 1)
+		for i = 1, #text do
+			local ch = text:sub(i, i)
+			if glyph_widths[ch] == nil then glyph_widths[ch] = renderer.measure_text('b', ch) end
+			cached.glyphs[i] = { char = ch, width = glyph_widths[ch], spread = (i - 1) / spread_divisor * 0.85 }
+		end
+		text_cache[text] = cached
+		return cached
+	end
 
-    local function lerp_anim(name, target, speed)
-        local current = crosshair_anim[name]
-        if current == nil then current = target end
-        local value = current + (target - current) * (1 - (1 - speed) ^ frame_scale)
-        crosshair_anim[name] = value
-        return value
-    end
+	local function lerp_anim(name, target, speed)
+		local current = crosshair_anim[name]
+		if current == nil then current = target end
+		local value = current + (target - current) * (1 - (1 - speed) ^ frame_scale)
+		crosshair_anim[name] = value
+		return value
+	end
 
-    local function gradient_text(x, y, text, alpha, r1, g1, b1, r2, g2, b2)
-        local glyphs = measure(text).glyphs
-        for i = 1, #glyphs do
-            local glyph = glyphs[i]
-            local t = (glyph.spread + crosshair_anim.grad_offset) % 1
-            local sine = math_sin(t * 6.283185)
-            local wave = (sine + 1) * 0.5
-            wave = wave * wave * (3 - 2 * wave)
-            local kit = math_max(0, sine) ^ 2.2 * 9.9
-            local r = math_min(255, math_max(0, r1 + (r2 - r1) * wave + kit))
-            local g = math_min(255, math_max(0, g1 + (g2 - g1) * wave + kit))
-            local b = math_min(255, math_max(0, b1 + (b2 - b1) * wave + kit))
-            renderer.text(x, y, r, g, b, alpha, 'b', 0, glyph.char)
-            x = x + glyph.width
-        end
-    end
+	local function gradient_text(x, y, text, alpha, r1, g1, b1, r2, g2, b2)
+		local glyphs = measure(text).glyphs
+		for i = 1, #glyphs do
+			local glyph = glyphs[i]
+			local t = (glyph.spread + crosshair_anim.grad_offset) % 1
+			local sine = math_sin(t * 6.283185)
+			local wave = (sine + 1) * 0.5
+			wave = wave * wave * (3 - 2 * wave)
+			local kit = math_max(0, sine) ^ 2.2 * 9.9
+			local r = math_min(255, math_max(0, r1 + (r2 - r1) * wave + kit))
+			local g = math_min(255, math_max(0, g1 + (g2 - g1) * wave + kit))
+			local b = math_min(255, math_max(0, b1 + (b2 - b1) * wave + kit))
+			renderer.text(x, y, r, g, b, alpha, 'b', 0, glyph.char)
+			x = x + glyph.width
+		end
+	end
 
-	local function render_crosshair()
+	local function draw_ch()
 		if not menu.visuals.crosshair:get() then return end
-		local me = entity_get_local_player()
-		if not me or not entity_is_alive(me) then return end
+		local me = get_lp()
+		if not me or not ent_alive(me) then return end
 		local screen_w, screen_h = client.screen_size()
 		local cx, cy = screen_w/2, screen_h/2
-		local is_scoped = entity_get_prop(me, 'm_bIsScoped') == 1
+		local is_scoped = ent_prop(me, 'm_bIsScoped') == 1
 		frame_scale = math_min(6, math_max(0, globals.frametime() * 60))
 		local raw_state = ctx.display_state or ctx.state or 'Standing'
 		local state_text
@@ -1952,7 +1959,7 @@ local visuals = {} do
 		end
 		local swing = crosshair_anim.state_anim
 		local is_dt = is_double_tap()
-		local is_os = is_on_shot_aa()
+		local is_os = is_hs()
 		local show_exploit = is_dt or is_os
 		local is_shifting = show_exploit and ctx.exploit_tick and ctx.exploit_tick > 0
 		if show_exploit then
@@ -1969,7 +1976,10 @@ local visuals = {} do
 		local should_show_dmg = override or menu.visuals.damage_always:get()
 		if should_show_dmg then
 			local dmg_val = override and interface.refs.min_dmg[2]:get() or interface.refs.damage:get()
-			if dmg_val and dmg_val ~= 0 then dmg_text = tostring(dmg_val); dmg_alpha_norm = 0.7; end
+			if dmg_val and dmg_val ~= 0 then
+				dmg_text = tostring(dmg_val)
+				dmg_alpha_norm = 0.7
+			end
 		end
 		local grenade_mul = 1
 		if ctx.weapon_name == 'grenade' then grenade_mul = 0.55 end
@@ -1981,17 +1991,17 @@ local visuals = {} do
 		local base_y_scoped = cy + 14
 		local start_y = base_y_unscoped + (base_y_scoped - base_y_unscoped) * scope_t
 		local line_h = 11
-        local state_width = measure(state_text).width
-        local state_x = cx - state_width / 2 + swing
-        state_x = state_x + (cx + 18 + swing - state_x) * scope_t
-        gradient_text(state_x, start_y, state_text, base_a, r1, g1, b1, r2, g2, b2)
-        if dmg_text then
-            local width = measure(dmg_text).width
-            local x = cx - width / 2
-            x = x + (cx + 18 - x) * scope_t
-            local y = start_y + (show_exploit and 2 or 1) * line_h
-            renderer.text(x, y, 255, 255, 255, dmg_alpha_norm * base_a, 'b', 0, dmg_text)
-        end
+		local state_width = measure(state_text).width
+		local state_x = cx - state_width / 2 + swing
+		state_x = state_x + (cx + 18 + swing - state_x) * scope_t
+		gradient_text(state_x, start_y, state_text, base_a, r1, g1, b1, r2, g2, b2)
+		if dmg_text then
+			local width = measure(dmg_text).width
+			local x = cx - width / 2
+			x = x + (cx + 18 - x) * scope_t
+			local y = start_y + (show_exploit and 2 or 1) * line_h
+			renderer.text(x, y, 255, 255, 255, dmg_alpha_norm * base_a, 'b', 0, dmg_text)
+		end
 		if show_exploit then
 			local charge = crosshair_anim.charge_value or 0
 			local is_charging = charge < 0.99
@@ -2010,7 +2020,7 @@ local visuals = {} do
 				renderer.text(ex, ey, 255, 255, 255, base_a, 'b', 0, exploit_text)
 				local ca = crosshair_anim.charging_text_alpha or 0
 				if ca > 0.01 then
-                    gradient_text(ex + ew, ey, charging_text, ca * base_a, r1, g1, b1, r2, g2, b2)
+					gradient_text(ex + ew, ey, charging_text, ca * base_a, r1, g1, b1, r2, g2, b2)
 				end
 			end
 		end
@@ -2018,13 +2028,13 @@ local visuals = {} do
 
 	local function render_debug()
 		if not menu.visuals.debug:get() then return end
-		local me = entity_get_local_player()
-		if not me or not entity_is_alive(me) then return end
+		local me = get_lp()
+		if not me or not ent_alive(me) then return end
 		local screen_w, screen_h = client.screen_size()
 		local dx, dy = screen_w - 600, 10
-		local target = client_current_threat()
-		if target and entity_is_alive(target) then
-			local target_name = entity_get_player_name(target) or 'unknown'
+		local target = get_threat()
+		if target and ent_alive(target) then
+			local target_name = get_name(target) or 'unknown'
 			local target_cheat = CheatDetector.get_cheat(target)
 			local cheat_display = 'UNKNOWN'
 			if target_cheat == 'gs' then cheat_display = 'GAMESENSE'
@@ -2032,7 +2042,13 @@ local visuals = {} do
 			if cheat_display == 'UNKNOWN' and ctx.last_random_preset then
 				local rp = ctx.last_random_preset
 				local rp_text = 'UNKNOWN'
-				if rp:find('game') then rp_text = 'GAMESENSE (RANDOM)' elseif rp:find('NEVER') then rp_text = 'NEVERLOSE (RANDOM)' else rp_text = rp end
+				if rp:find('game') then
+					rp_text = 'GAMESENSE (RANDOM)'
+				elseif rp:find('NEVER') then
+					rp_text = 'NEVERLOSE (RANDOM)'
+				else
+					rp_text = rp
+				end
 				cheat_display = cheat_display .. ' -> ' .. rp_text
 			end
 			renderer.text(dx, dy, 255, 255, 255, 255, '-', 0, 'TARGET: ' .. string.upper(target_name) .. ' - ' .. cheat_display)
@@ -2046,7 +2062,15 @@ local visuals = {} do
 		if menu.antiaim.test and menu.antiaim.test:get() then
 			local tp = menu.antiaim.test_preset and menu.antiaim.test_preset:get() or 'default'
 			local tp_s = 'UNKNOWN'
-			if tp:find('game') then tp_s = 'GAMESENSE' elseif tp:find('NEVER') then tp_s = 'NEVERLOSE' elseif tp:find('default') then tp_s = 'DEFAULT' else tp_s = string.upper(tostring(tp)) end
+			if tp:find('game') then
+				tp_s = 'GAMESENSE'
+			elseif tp:find('NEVER') then
+				tp_s = 'NEVERLOSE'
+			elseif tp:find('default') then
+				tp_s = 'DEFAULT'
+			else
+				tp_s = string.upper(tostring(tp))
+			end
 			renderer.text(dx, dy, 255, 80, 80, 255, '-', 0, 'TEST: ' .. tp_s)
 			dy = dy + 15
 		end
@@ -2060,7 +2084,13 @@ local visuals = {} do
 			local ok, v = pcall(function() return cur_settings.body_yaw.jitter:get() end)
 			if ok and v ~= nil then
 				if type(v) == 'string' then v = tonumber(v) or 0 end
-				if v < -30 then v = -60 elseif v > 30 then v = 60 else v = 0 end
+				if v < -30 then
+					v = -60
+				elseif v > 30 then
+					v = 60
+				else
+					v = 0
+				end
 				local bdy_text
 				if v == -60 then bdy_text = string.format('BDY: JITTER %d (-60/0)', v)
 				elseif v == 60 then bdy_text = string.format('BDY: JITTER %d (0/60)', v)
@@ -2106,7 +2136,7 @@ local visuals = {} do
 		end
 	end
 
-	client.set_event_callback('paint', render_crosshair)
+	client.set_event_callback('paint', draw_ch)
 	client.set_event_callback('paint', render_debug)
 
 	-- fps optimization
@@ -2139,7 +2169,7 @@ local visuals = {} do
 				{ cvar = cvar.dsp_slow_cpu, on = 1, off = 0 }
 			},
 		}
-		
+
 		local active_groups = {}
 		local is_enabled = false
 
@@ -2195,7 +2225,7 @@ local visuals = {} do
 		local function on_paint() update() end
 		local function on_shutdown() restore_all() end
 
-		local function enable_optimization()
+		local function opt_on()
 			if not is_enabled then
 				is_enabled = true
 				client.set_event_callback('paint', on_paint)
@@ -2204,7 +2234,7 @@ local visuals = {} do
 			end
 		end
 
-		local function disable_optimization()
+		local function opt_off()
 			if is_enabled then
 				is_enabled = false
 				client.unset_event_callback('paint', on_paint)
@@ -2215,9 +2245,9 @@ local visuals = {} do
 
 		ref.list:set_callback(function()
 			if check_enabled() then
-				enable_optimization()
+				opt_on()
 			else
-				disable_optimization()
+				opt_off()
 			end
 		end)
 
@@ -2231,26 +2261,26 @@ local visuals = {} do
 end
 
 -- drop nades
-local drop_nades = {} do 
+local drop_nades = {} do
 	local drop_nades = {} do
 		local queue, throwing, old_state = {}, false, nil
-		local function is_allowed_class(cls)
+		local function class_ok(cls)
 			if cls == 'weapon_hegrenade' then return menu.misc.dp_nades:get('HE') end
 			if cls == 'weapon_smokegrenade' then return menu.misc.dp_nades:get('Smoke') end
 			if cls == 'weapon_incgrenade' or cls == 'weapon_molotov' then return menu.misc.dp_nades:get('Molotov') end
 			return false
 		end
-		local function is_weapon_allowed(w)
+		local function wep_ok(w)
 			local info = csgo_weapons[entity.get_prop(w, 'm_iItemDefinitionIndex')]
 			if not info or info.weapon_type_int ~= 9 then return false end
-			return is_allowed_class(info.item_class)
+			return class_ok(info.item_class)
 		end
 		local function clear_queue() for i = #queue, 1, -1 do queue[i] = nil end end
 		local function update_queue(ent)
 			clear_queue()
 			for i = 0, 63 do
 				local w = entity.get_prop(ent, 'm_hMyWeapons', i)
-				if w and is_weapon_allowed(w) then table.insert(queue, w) end
+				if w and wep_ok(w) then table.insert(queue, w) end
 			end
 		end
 		local function on_setup(cmd)
@@ -2290,7 +2320,11 @@ local drop_nades = {} do
 		end
 		menu.misc.drop_nades:set_callback(function(self)
 			client.set_event_callback('setup_command', on_setup, self:get())
-			if not self:get() then clear_queue(); throwing = false; old_state = nil end
+			if not self:get() then
+				clear_queue()
+				throwing = false
+				old_state = nil
+			end
 		end, true)
 	end
 
@@ -2301,19 +2335,19 @@ local drop_nades = {} do
 			if enable:get() then
 				cvar.developer:set_int(0)
 				cvar.con_filter_enable:set_int(1)
-				cvar.con_filter_text:set_string("IrWL5106TZZKNFPz4P4Gl3pSN?J370f5hi373ZjPg%VOVh6lN")
-				client.exec("con_filter_enable 1")
+				cvar.con_filter_text:set_string('IrWL5106TZZKNFPz4P4Gl3pSN?J370f5hi373ZjPg%VOVh6lN')
+				client.exec('con_filter_enable 1')
 			else
 				cvar.con_filter_enable:set_int(0)
-				cvar.con_filter_text:set_string("")
-				client.exec("con_filter_enable 0")
+				cvar.con_filter_text:set_string('')
+				client.exec('con_filter_enable 0')
 			end
 		end
 		enable:set_callback(console_filter.init)
 		client.set_event_callback('shutdown', function()
 			cvar.con_filter_enable:set_int(0)
-			cvar.con_filter_text:set_string("")
-			client.exec("con_filter_enable 0")
+			cvar.con_filter_text:set_string('')
+			client.exec('con_filter_enable 0')
 		end)
 	end
 
@@ -2321,10 +2355,10 @@ local drop_nades = {} do
 	local slowdown_indicator = {} do
 		function slowdown_indicator.render()
 			if not menu.visuals.slowdown_indicator:get() then return end
-			
+
 			local local_player = entity.get_local_player()
 			if local_player and entity.is_alive(local_player) then
-				local velocity_modifier = entity.get_prop(local_player, "m_flVelocityModifier")
+				local velocity_modifier = entity.get_prop(local_player, 'm_flVelocityModifier')
 				if velocity_modifier and velocity_modifier < 1 then
 					local screen_w, screen_h = client.screen_size()
 					local bar_x = screen_w / 2
@@ -2336,11 +2370,11 @@ local drop_nades = {} do
 						fade_alpha = math.max(0, math.min(1, fade_alpha))
 					end
 
-					renderer.text(bar_x, bar_y, 255, 255, 255, final_a, "c", 0, string.format("velocity %.0f%%", (1 - velocity_modifier) * 100))
+					renderer.text(bar_x, bar_y, 255, 255, 255, final_a, 'c', 0, string.format('velocity %.0f%%', (1 - velocity_modifier) * 100))
 				end
 			end
 		end
-		
+
 		client.set_event_callback('paint', slowdown_indicator.render)
 	end
 
@@ -2367,7 +2401,7 @@ local drop_nades = {} do
 			table.insert(scope_cache, info.idx)
 		end
 
-		local function get_weapon_info()
+		local function wep_info()
 			local me = entity.get_local_player()
 			if not me then return nil end
 			local weapon = entity.get_player_weapon(me)
@@ -2375,7 +2409,7 @@ local drop_nades = {} do
 			return csgo_weapons(weapon)
 		end
 
-		local function update_viewmodel()
+		local function upd_vm()
 			if not menu.visuals.viewmodel:get() then
 				viewmodel_fov:set_raw_float(68.0)
 				viewmodel_offset_x:set_raw_float(0.0)
@@ -2390,15 +2424,15 @@ local drop_nades = {} do
 				restore_scope()
 				return
 			end
-			
+
 			local x = menu.visuals.offset_x:get() * 0.1
 			local y = menu.visuals.offset_y:get() * 0.1
 			local z = menu.visuals.offset_z:get() * 0.1
-			
+
 			local scope_down = menu.visuals.viewmodel_options:get('Scope down sight')
 			local viewmodel_scope = menu.visuals.viewmodel_options:get('Viewmodel in scope')
 			local knife_opposite = menu.visuals.viewmodel_options:get('Knife opposite hand')
-			
+
 			if scope_down then
 				local is_scoped = entity.get_prop(me, 'm_bIsScoped') == 1 and 1.0 or 0.0
 				scope_value = scope_value + (is_scoped - scope_value) * 0.04
@@ -2408,16 +2442,16 @@ local drop_nades = {} do
 			else
 				scope_value = 0
 			end
-			
-			local info = get_weapon_info()
+
+			local info = wep_info()
 			if (scope_down or viewmodel_scope) and info then
 				update_scope(info)
 			else
 				restore_scope()
 			end
 			if knife_opposite then
-				local weapon = entity_get_player_weapon(me)
-				local winfo = weapon and csgo_weapons[entity_get_prop(weapon, 'm_iItemDefinitionIndex')]
+				local weapon = get_wep(me)
+				local winfo = weapon and csgo_weapons[ent_prop(weapon, 'm_iItemDefinitionIndex')]
 				local is_knife = winfo and winfo.weapon_type_int == 0
 				if is_knife then
 					if cvar.cl_righthand then cvar.cl_righthand:set_int(0) end
@@ -2427,14 +2461,14 @@ local drop_nades = {} do
 			else
 				if cvar.cl_righthand then cvar.cl_righthand:set_int(1) end
 			end
-			
+
 			viewmodel_fov:set_raw_float(68.0 + menu.visuals.fov:get() * 0.25)
 			viewmodel_offset_x:set_raw_float(x)
 			viewmodel_offset_y:set_raw_float(y)
 			viewmodel_offset_z:set_raw_float(z)
 		end
 
-		client.set_event_callback('pre_render', update_viewmodel)
+		client.set_event_callback('pre_render', upd_vm)
 		client.set_event_callback('shutdown', function()
 			viewmodel_fov:set_float(68.0)
 			viewmodel_offset_x:set_float(0.0)
@@ -2442,193 +2476,211 @@ local drop_nades = {} do
 			viewmodel_offset_z:set_float(0.0)
 			restore_scope()
 		end)
-		menu.visuals.viewmodel:set_callback(update_viewmodel)
-		menu.visuals.fov:set_callback(update_viewmodel)
-		menu.visuals.offset_x:set_callback(update_viewmodel)
-		menu.visuals.offset_y:set_callback(update_viewmodel)
-		menu.visuals.offset_z:set_callback(update_viewmodel)
-		menu.visuals.viewmodel_options:set_callback(update_viewmodel)
+		menu.visuals.viewmodel:set_callback(upd_vm)
+		menu.visuals.fov:set_callback(upd_vm)
+		menu.visuals.offset_x:set_callback(upd_vm)
+		menu.visuals.offset_y:set_callback(upd_vm)
+		menu.visuals.offset_z:set_callback(upd_vm)
+		menu.visuals.viewmodel_options:set_callback(upd_vm)
 	end
 
 	-- anim_breaker
 	local local_animation = {} do
-        local settings = menu.misc
-        local leg_ref = interface.refs.other.leg_move[1]
-        local previous, latest = {}, {}
-        local layers = {}
-        local samples, last_tick, player = 0, nil, nil
-        local last_mode, render_active, capture_active = nil, false, false
-        local enabled, smooth, lean, happy, smooth_yaw
-        local air_preset, ground_preset, lean_amount, offset1, offset2, jitter_time
+		local settings = menu.misc
+		local leg_ref = interface.refs.other.leg_move[1]
+		local previous, latest = {}, {}
+		local layers = {}
+		local samples, last_tick, player = 0, nil, nil
+		local last_mode, render_active, capture_active = nil, false, false
+		local enabled, smooth, lean, happy, smooth_yaw
+		local air_preset, ground_preset, lean_amount, offset1, offset2, jitter_time
 
-        local function set_leg_mode(mode)
-            if mode == last_mode then return end
-            last_mode = mode
-            if leg_ref then leg_ref:override(mode) end
-        end
+		local function set_leg_mode(mode)
+			if mode == last_mode then return end
+			last_mode = mode
+			if leg_ref then leg_ref:override(mode) end
+		end
 
-        local function reset()
-            samples, last_tick, player = 0, nil, nil
-            set_leg_mode(nil)
-        end
+		local function reset()
+			samples, last_tick, player = 0, nil, nil
+			set_leg_mode(nil)
+		end
 
-        local function capture()
-            local me = entity_get_local_player()
-            if not me or not entity_is_alive(me) then reset(); return end
-            if player ~= me then reset(); player = me end
-            local tick = globals_tickcount()
-            if tick == last_tick then return end
-            local ent = c_entity(me)
-            if not ent or not ent:get_anim_state() then return end
-            local now = globals_curtime()
-            if latest.time and now < latest.time then samples = 0 end
-            last_tick = tick
-            previous, latest = latest, previous
-            latest.time, latest.weapon = now, entity_get_player_weapon(me)
-            for i = 0, 12 do
-                local layer = ent:get_anim_overlay(i)
-                local k = i * 2
-                if layer then latest[k], latest[k + 1] = layer.cycle, layer.weight
-                else latest[k], latest[k + 1] = nil, nil end
-            end
-            samples = math_min(samples + 1, 2)
-        end
+		local function capture()
+			local me = get_lp()
+			if not me or not ent_alive(me) then
+				reset()
+				return
+			end
+			if player ~= me then
+				reset()
+				player = me
+			end
+			local tick = tick_cnt()
+			if tick == last_tick then return end
+			local ent = c_entity(me)
+			if not ent or not ent:get_anim_state() then return end
+			local now = cur_time()
+			if latest.time and now < latest.time then samples = 0 end
+			last_tick = tick
+			previous, latest = latest, previous
+			latest.time, latest.weapon = now, get_wep(me)
+			for i = 0, 12 do
+				local layer = ent:get_anim_overlay(i)
+				local k = i * 2
+				if layer then latest[k], latest[k + 1] = layer.cycle, layer.weight
+				else latest[k], latest[k + 1] = nil, nil end
+			end
+			samples = math_min(samples + 1, 2)
+		end
 
-        local function interpolate(ent)
-            if not smooth or samples < 2 then return false end
-            local duration = latest.time - previous.time
-            if duration <= 0 then return false end
-            local t = math_max(0, math_min(1, (globals_curtime() - globals_tickinterval() - previous.time) / duration))
-            local changed_weapon = previous.weapon ~= latest.weapon
-            for i = 0, 12 do
-                local layer = ent:get_anim_overlay(i)
-                layers[i] = layer
-                local k = i * 2
-                local a, b = previous[k], latest[k]
-                if layer and a ~= nil and b ~= nil then
-                    local weight = latest[k + 1]
-                    if changed_weapon and (i == 1 or i == 2) then
-                        layer.cycle, layer.weight = b, weight
-                    else
-                        layer.cycle = a + (b - a) * t
-                        local old_weight = previous[k + 1]
-                        layer.weight = old_weight + (weight - old_weight) * t
-                    end
-                end
-            end
-            return true
-        end
+		local function interpolate(ent)
+			if not smooth or samples < 2 then return false end
+			local duration = latest.time - previous.time
+			if duration <= 0 then return false end
+			local t = math_max(0, math_min(1, (cur_time() - tick_int() - previous.time) / duration))
+			local changed_weapon = previous.weapon ~= latest.weapon
+			for i = 0, 12 do
+				local layer = ent:get_anim_overlay(i)
+				layers[i] = layer
+				local k = i * 2
+				local a, b = previous[k], latest[k]
+				if layer and a ~= nil and b ~= nil then
+					local weight = latest[k + 1]
+					if changed_weapon and (i == 1 or i == 2) then
+						layer.cycle, layer.weight = b, weight
+					else
+						layer.cycle = a + (b - a) * t
+						local old_weight = previous[k + 1]
+						layer.weight = old_weight + (weight - old_weight) * t
+					end
+				end
+			end
+			return true
+		end
 
-        local function render()
-            local me = entity_get_local_player()
-            if not me or not entity_is_alive(me) then reset(); return end
-            if player ~= me then reset(); player = me end
-            local ent = c_entity(me)
-            if not ent or not ent:get_anim_state() then set_leg_mode(nil); return end
-            local cached_layers = interpolate(ent)
-            local air = bit_band(entity_get_prop(me, 'm_fFlags') or 0, 1) == 0
-            local crouching = (entity_get_prop(me, 'm_flDuckAmount') or 0) > 0.1
+		local function render()
+			local me = get_lp()
+			if not me or not ent_alive(me) then
+				reset()
+				return
+			end
+			if player ~= me then
+				reset()
+				player = me
+			end
+			local ent = c_entity(me)
+			if not ent or not ent:get_anim_state() then
+				set_leg_mode(nil)
+				return
+			end
+			local cached_layers = interpolate(ent)
+			local air = bit_band(ent_prop(me, 'm_fFlags') or 0, 1) == 0
+			local crouching = (ent_prop(me, 'm_flDuckAmount') or 0) > 0.1
 
-            if lean and not air and not crouching and lean_amount > 0 then
-                local layer
-                if cached_layers then layer = layers[12] else layer = ent:get_anim_overlay(12) end
-                if layer then layer.weight = lean_amount end
-                entity_set_prop(me, 'm_flPoseParameter', (client_random_int(0, 100) * 0.01 - 0.5) * lean_amount, 4)
-            end
+			if lean and not air and not crouching and lean_amount > 0 then
+				local layer
+				if cached_layers then layer = layers[12] else layer = ent:get_anim_overlay(12) end
+				if layer then layer.weight = lean_amount end
+				set_ent_prop(me, 'm_flPoseParameter', (rand_int(0, 100) * 0.01 - 0.5) * lean_amount, 4)
+			end
 
-            local preset = air and air_preset or (not crouching and ground_preset or 'Off')
-            if preset == 'Static' then
-                local slot = 6
-                if not air then
-                    local vx, vy = entity_get_prop(me, 'm_vecVelocity')
-                    if (vx or 0)^2 + (vy or 0)^2 > 25 then slot = 0 end
-                end
-                entity_set_prop(me, 'm_flPoseParameter', 1, slot)
-                set_leg_mode('always slide')
-            elseif preset == 'Jitter' then
-                local tick, period = globals_tickcount(), jitter_time * 2
-                local offset = tick % period >= jitter_time and offset1 or offset2
-                local divisor = tick % (period * 2) >= period and 200 or 400
-                entity_set_prop(me, 'm_flPoseParameter', offset / divisor, 0)
-                set_leg_mode('always slide')
-            elseif preset == 'Moonwalk' then
-                if not air then
-                    local vx, vy = entity_get_prop(me, 'm_vecVelocity')
-                    if (vx or 0)^2 + (vy or 0)^2 > 25 then
-                        local layer
-                        if cached_layers then layer = layers[6] else layer = ent:get_anim_overlay(6) end
-                        if layer then layer.weight = 0.5; layer.cycle = (globals_curtime() * 0.6) % 1 end
-                    end
-                end
-                set_leg_mode('never slide')
-            elseif preset == 'Off' then set_leg_mode('never slide')
-            else set_leg_mode(nil) end
+			local preset = air and air_preset or (not crouching and ground_preset or 'Off')
+			if preset == 'Static' then
+				local slot = 6
+				if not air then
+					local vx, vy = ent_prop(me, 'm_vecVelocity')
+					if (vx or 0)^2 + (vy or 0)^2 > 25 then slot = 0 end
+				end
+				set_ent_prop(me, 'm_flPoseParameter', 1, slot)
+				set_leg_mode('always slide')
+			elseif preset == 'Jitter' then
+				local tick, period = tick_cnt(), jitter_time * 2
+				local offset = tick % period >= jitter_time and offset1 or offset2
+				local divisor = tick % (period * 2) >= period and 200 or 400
+				set_ent_prop(me, 'm_flPoseParameter', offset / divisor, 0)
+				set_leg_mode('always slide')
+			elseif preset == 'Moonwalk' then
+				if not air then
+					local vx, vy = ent_prop(me, 'm_vecVelocity')
+					if (vx or 0)^2 + (vy or 0)^2 > 25 then
+						local layer
+						if cached_layers then layer = layers[6] else layer = ent:get_anim_overlay(6) end
+						if layer then
+							layer.weight = 0.5
+							layer.cycle = (cur_time() * 0.6) % 1
+						end
+					end
+				end
+				set_leg_mode('never slide')
+			elseif preset == 'Off' then set_leg_mode('never slide')
+			else set_leg_mode(nil) end
 
-            if happy then
-                local layer
-                if cached_layers then layer = layers[3] else layer = ent:get_anim_overlay(3) end
-                if layer then layer.weight, layer.cycle, layer.sequence = 0, 0, 979 end
-            end
-            if smooth_yaw then
-                local value = ctx.smooth_yaw_interp or 0
-                local current = entity_get_prop(me, 'm_flPoseParameter', 11) or 0
-                value = value + (current - value) * 0.15
-                ctx.smooth_yaw_interp = value
-                entity_set_prop(me, 'm_flPoseParameter', value, 11)
-            end
-        end
+			if happy then
+				local layer
+				if cached_layers then layer = layers[3] else layer = ent:get_anim_overlay(3) end
+				if layer then layer.weight, layer.cycle, layer.sequence = 0, 0, 979 end
+			end
+			if smooth_yaw then
+				local value = ctx.smooth_yaw_interp or 0
+				local current = ent_prop(me, 'm_flPoseParameter', 11) or 0
+				value = value + (current - value) * 0.15
+				ctx.smooth_yaw_interp = value
+				set_ent_prop(me, 'm_flPoseParameter', value, 11)
+			end
+		end
 
-        local function sync()
-            enabled = settings.animations:get()
-            local selected = settings.m_elements:get()
-            smooth, lean, happy, smooth_yaw = false, false, false, false
-            for i = 1, #selected do
-                local option = selected[i]
-                if option == 'Smooth animation' then smooth = true
-                elseif option == 'Move lean' then lean = true
-                elseif option == 'HappyMeal' then happy = true
-                elseif option == 'Smooth yaw' then smooth_yaw = true end
-            end
-            air_preset, ground_preset = settings.air_preset:get(), settings.ground_preset:get()
-            lean_amount = settings.move_lean_amount:get() * 0.01
-            offset1, offset2 = settings.legs_offset_1:get(), settings.legs_offset_2:get()
-            jitter_time = math_max(1, settings.legs_jitter_time:get())
-            if enabled ~= render_active then
-                render_active = enabled
-                if enabled then client_set_event_callback('pre_render', render)
-                else client.unset_event_callback('pre_render', render); reset() end
-            end
-            local capturing = enabled and smooth
-            if capturing ~= capture_active then
-                capture_active = capturing
-                samples, last_tick = 0, nil
-                if capturing then client_set_event_callback('setup_command', capture)
-                else client.unset_event_callback('setup_command', capture) end
-            end
-        end
+		local function sync()
+			enabled = settings.animations:get()
+			local selected = settings.m_elements:get()
+			smooth, lean, happy, smooth_yaw = false, false, false, false
+			for i = 1, #selected do
+				local option = selected[i]
+				if option == 'Smooth animation' then smooth = true
+				elseif option == 'Move lean' then lean = true
+				elseif option == 'HappyMeal' then happy = true
+				elseif option == 'Smooth yaw' then smooth_yaw = true end
+			end
+			air_preset, ground_preset = settings.air_preset:get(), settings.ground_preset:get()
+			lean_amount = settings.move_lean_amount:get() * 0.01
+			offset1, offset2 = settings.legs_offset_1:get(), settings.legs_offset_2:get()
+			jitter_time = math_max(1, settings.legs_jitter_time:get())
+			if enabled ~= render_active then
+				render_active = enabled
+				if enabled then on_event('pre_render', render)
+				else client.unset_event_callback('pre_render', render); reset() end
+			end
+			local capturing = enabled and smooth
+			if capturing ~= capture_active then
+				capture_active = capturing
+				samples, last_tick = 0, nil
+				if capturing then on_event('setup_command', capture)
+				else client.unset_event_callback('setup_command', capture) end
+			end
+		end
 
-        settings.animations:set_callback(sync)
-        settings.m_elements:set_callback(sync)
-        settings.air_preset:set_callback(sync)
-        settings.ground_preset:set_callback(sync)
-        settings.move_lean_amount:set_callback(sync)
-        settings.legs_offset_1:set_callback(sync)
-        settings.legs_offset_2:set_callback(sync)
-        settings.legs_jitter_time:set_callback(sync)
-        client_set_event_callback('level_init', reset)
-        client_set_event_callback('round_prestart', reset)
-        client_set_event_callback('shutdown', reset)
-        sync()
+		settings.animations:set_callback(sync)
+		settings.m_elements:set_callback(sync)
+		settings.air_preset:set_callback(sync)
+		settings.ground_preset:set_callback(sync)
+		settings.move_lean_amount:set_callback(sync)
+		settings.legs_offset_1:set_callback(sync)
+		settings.legs_offset_2:set_callback(sync)
+		settings.legs_jitter_time:set_callback(sync)
+		on_event('level_init', reset)
+		on_event('round_prestart', reset)
+		on_event('shutdown', reset)
+		sync()
 	end
 
 	-- resolver
 	local resolver = {} do
-		client.set_event_callback("setup_command", function(cmd)
+		client.set_event_callback('setup_command', function(cmd)
 			if not menu.misc.resolver or not menu.misc.resolver:get() then return end
 			if cmd.chokedcommands ~= 0 then return end
-			ctx.resolver_yaw = client_random_int(-60, 60)
-			local threat = client_current_threat()
-			if threat and entity_is_alive(threat) then
+			ctx.resolver_yaw = rand_int(-60, 60)
+			local threat = get_threat()
+			if threat and ent_alive(threat) then
 			end
 		end)
 	end
@@ -2637,7 +2689,7 @@ local drop_nades = {} do
 	local buybot = {} do
 		local buy_command_exec = ''
 		local buy_time = nil
-		
+
 		local primary_weapons = {
 			{ name = 'AWP', command = 'buy awp'},
 			{ name = 'AUTO', command = 'buy scar20; buy g3sg1'},
@@ -2672,7 +2724,7 @@ local drop_nades = {} do
 
 		local function buy_command()
 			local setup = {}
-		
+
 			local primary_name = menu.misc.buybot_main_weapon:get()
 			if primary_name ~= 'Off' then
 				local cmd = command_check(primary_weapons, primary_name)
@@ -2680,7 +2732,7 @@ local drop_nades = {} do
 					table.insert(setup, cmd)
 				end
 			end
-		
+
 			local secondary_name = menu.misc.buybot_secondary_weapon:get()
 			if secondary_name ~= 'Off' then
 				local cmd = command_check(secondary_weapons, secondary_name)
@@ -2688,7 +2740,7 @@ local drop_nades = {} do
 					table.insert(setup, cmd)
 				end
 			end
-		
+
 			local gear_selected = menu.misc.buybot_gear:get()
 			local gear_items = {'Molotov', 'HE', 'Smoke', 'Taser', 'Kevlar', 'Helmet', 'Defuse kit'}
 			for i = 1, #gear_items do
@@ -2699,11 +2751,11 @@ local drop_nades = {} do
 					end
 				end
 			end
-		
+
 			return table.concat(setup, ';')
 		end
-		
-		local function on_round_start()
+
+		local function round_start()
 			local delay = 0.001
 			buy_command_exec = buy_command()
 			if buy_command_exec then
@@ -2711,13 +2763,13 @@ local drop_nades = {} do
 				return
 			end
 		end
-		
+
 		local function on_paint()
 			if buy_time == nil then return end
 
 			local game_rules = entity.get_game_rules()
 			if not game_rules then buy_time = nil return end
-			
+
 			local total_rounds = entity.get_prop(game_rules, 'm_totalRoundsPlayed')
 			local pistol_round = cvar.game_mode:get_int() == 2 and (total_rounds == 0 or total_rounds == math.floor(cvar.mp_maxrounds:get_int() * 0.5)) or (total_rounds == 0 or total_rounds == math.floor(cvar.mp_maxrounds:get_int() * 0.5))
 			if pistol_round then buy_time = nil return end
@@ -2729,18 +2781,18 @@ local drop_nades = {} do
 			end
 		end
 
-		menu.misc.buybot:set_event('round_prestart', on_round_start)
+		menu.misc.buybot:set_event('round_prestart', round_start)
 		menu.misc.buybot:set_event('paint', on_paint)
 	end
 
 	-- cvar manip
 	local cvar_manipulation = {} do
-		 local function update_cvars()
-            if menu.misc.cvar_manipulation:get() then
-                cvar.cl_interp:set_float(0.019630)
-                cvar.cl_extrapolate_amount:set_float(0.34)
-                cvar.cl_interp_ratio:set_int(1)
-            else
+		local function update_cvars()
+			if menu.misc.cvar_manipulation:get() then
+				cvar.cl_interp:set_float(0.019630)
+				cvar.cl_extrapolate_amount:set_float(0.34)
+				cvar.cl_interp_ratio:set_int(1)
+			else
 				cvar.cl_interp:set_float(0.015625)
 				cvar.cl_extrapolate_amount:set_float(0.25)
 				cvar.cl_interp_ratio:set_int(2)
@@ -2772,17 +2824,17 @@ local auto_safepoint = {} do
 		return yaw
 	end
 
-	local function sync_safepoint()
+	local function sync_sp()
 		if next(safe_applied) ~= nil then
-			safe_override(interface.refs.safepoint, true)
+			safe_ovr(interface.refs.safepoint, true)
 		else
-			safe_override(interface.refs.safepoint, nil)
+			safe_ovr(interface.refs.safepoint, nil)
 		end
 	end
 
-	local function clear_safepoint()
+	local function clr_sp()
 		for enemy in pairs(safe_applied) do safe_applied[enemy] = nil end
-		sync_safepoint()
+		sync_sp()
 	end
 
 	local function set_safe(index, state)
@@ -2795,14 +2847,14 @@ local auto_safepoint = {} do
 		else
 			safe_applied[index] = nil
 		end
-		sync_safepoint()
+		sync_sp()
 	end
 
-	local function clear_resolver()
+	local function clr_res()
 		resolver_data = {}
 	end
 
-	local function update_resolver(index)
+	local function upd_res(index)
 		local ent = c_entity(index)
 		if not ent then resolver_data[index] = nil return end
 		local anim = ent:get_anim_state()
@@ -2828,184 +2880,184 @@ local auto_safepoint = {} do
 		resolver_data[index] = { aa_state = aa_state, eye = eye, abs_delta = abs_delta, sign = sign }
 	end
 
-	local function update_safepoint(index)
-		if not menu.misc.auto_safepoint:get() then clear_safepoint() return end
-		local weapon = entity_get_player_weapon(entity_get_local_player())
-		local item = weapon and entity_get_prop(weapon, "m_iItemDefinitionIndex") or 0
+	local function upd_sp(index)
+		if not menu.misc.auto_safepoint:get() then clr_sp() return end
+		local weapon = get_wep(get_lp())
+		local item = weapon and ent_prop(weapon, 'm_iItemDefinitionIndex') or 0
 		item = bit_band(item or 0, 0xFFFF)
-		local hp = entity_get_prop(index, "m_iHealth") or 100
-		local lx, ly, lz = entity_get_origin(entity_get_local_player())
-		local ex, ey, ez = entity_get_origin(index)
+		local hp = ent_prop(index, 'm_iHealth') or 100
+		local lx, ly, lz = ent_origin(get_lp())
+		local ex, ey, ez = ent_origin(index)
 		local dist = math_huge
 		if lx ~= nil and ex ~= nil then dist = math_sqrt((ex-lx)^2 + (ey-ly)^2 + (ez-lz)^2) end
 		local state = resolver_data[index]
-		local unstable = state ~= nil and (state.aa_state == "J" or state.aa_state == "DJ")
+		local unstable = state ~= nil and (state.aa_state == 'J' or state.aa_state == 'DJ')
 		local weapon_safe = (item == 40 and hp < 93) or (item == 64 and hp < 91 and dist < 850) or item == 9
 		for enemy in pairs(safe_applied) do if enemy ~= index then set_safe(enemy, false) end end
 		set_safe(index, unstable or weapon_safe)
 	end
 
 	local function on_net_update()
-		local lp = entity_get_local_player()
-		if lp == nil or not entity_is_alive(lp) then clear_resolver() clear_safepoint() return end
-		local threat = client_current_threat()
+		local lp = get_lp()
+		if lp == nil or not ent_alive(lp) then clr_res() clr_sp() return end
+		local threat = get_threat()
 		if threat ~= nil then last_threat = threat end
-		if threat == nil or not entity_is_alive(threat) or entity_is_dormant(threat) then
+		if threat == nil or not ent_alive(threat) or ent_dormant(threat) then
 			if last_threat ~= nil then
 				resolver_data[last_threat] = nil
 				set_safe(last_threat, false)
 			end
 			return
 		end
-		update_resolver(threat)
-		update_safepoint(threat)
+		upd_res(threat)
+		upd_sp(threat)
 	end
 
-	local function reset_all() clear_resolver() clear_safepoint() end
+	local function reset_all() clr_res() clr_sp() end
 	local function refresh()
 		local enabled = menu.misc.auto_safepoint:get()
 		if enabled ~= callback_active then
 			callback_active = enabled
 			if enabled then
-				client.set_event_callback("net_update_end", on_net_update)
-				client.set_event_callback("round_prestart", reset_all)
+				client.set_event_callback('net_update_end', on_net_update)
+				client.set_event_callback('round_prestart', reset_all)
 			else
-				client.unset_event_callback("net_update_end", on_net_update)
-				client.unset_event_callback("round_prestart", reset_all)
+				client.unset_event_callback('net_update_end', on_net_update)
+				client.unset_event_callback('round_prestart', reset_all)
 			end
 		end
 		if not enabled then reset_all() end
 	end
 	menu.misc.auto_safepoint:set_callback(refresh)
-	client.set_event_callback("setup_command", sync_safepoint)
-	client.set_event_callback("shutdown", reset_all)
+	client.set_event_callback('setup_command', sync_sp)
+	client.set_event_callback('shutdown', reset_all)
 	refresh()
 end
 
 -- custom scope
 local custom_scope = {} do
-    local switch = menu.visuals.custom_scope
-    local cs_color1 = menu.visuals.cs_color1
-    local cs_color2 = menu.visuals.cs_color2
-    local animation_speed_setting = menu.visuals.cs_anim
-    local lines_offset = menu.visuals.cs_lines or 10
-    local gap_size = menu.visuals.cs_gap or 4
+	local switch = menu.visuals.custom_scope
+	local cs_color1 = menu.visuals.cs_color1
+	local cs_color2 = menu.visuals.cs_color2
+	local animation_speed_setting = menu.visuals.cs_anim
+	local lines_offset = menu.visuals.cs_lines or 10
+	local gap_size = menu.visuals.cs_gap or 4
 
-    local alpha = 0.0
-    local last_frame_time = 0
+	local alpha = 0.0
+	local last_frame_time = 0
 
-    local function lerp(a, b, t) return a + (b - a) * t end
+	local function lerp(a, b, t) return a + (b - a) * t end
 
-    local function animate_alpha(scoped, delta_time)
-        local target = scoped and 1 or 0
+	local function animate_alpha(scoped, delta_time)
+		local target = scoped and 1 or 0
 
-        if animation_speed_setting:get() == 0 then
-            alpha = target
-            return
-        end
+		if animation_speed_setting:get() == 0 then
+			alpha = target
+			return
+		end
 
-        local speed = animation_speed_setting:get() * 0.1 or 1
-        alpha = lerp(alpha, target, delta_time * speed * 10)
-        if math.abs(target - alpha) < 0.01 then alpha = target end
-    end
+		local speed = animation_speed_setting:get() * 0.1 or 1
+		alpha = lerp(alpha, target, delta_time * speed * 10)
+		if math.abs(target - alpha) < 0.01 then alpha = target end
+	end
 
-    local function draw_gradient(x, y, w, h, r1, g1, b1, a1, r2, g2, b2, a2, horizontal)
-        local fade = 2
-        if horizontal then
-            local half_w = math.floor(w * fade * 0.5)
-            renderer.gradient(x, y, half_w, h, r2, g2, b2, a2, r1, g1, b1, a1, true)
-            renderer.gradient(x + half_w, y, w - half_w, h, r1, g1, b1, a1, r2, g2, b2, a2, true)
-        else
-            local half_h = math.floor(h * fade * 0.5)
-            renderer.gradient(x, y, w, half_h, r2, g2, b2, a2, r1, g1, b1, a1, false)
-            renderer.gradient(x, y + half_h, w, h - half_h, r1, g1, b1, a1, r2, g2, b2, a2, false)
-        end
-    end
+	local function draw_gradient(x, y, w, h, r1, g1, b1, a1, r2, g2, b2, a2, horizontal)
+		local fade = 2
+		if horizontal then
+			local half_w = math.floor(w * fade * 0.5)
+			renderer.gradient(x, y, half_w, h, r2, g2, b2, a2, r1, g1, b1, a1, true)
+			renderer.gradient(x + half_w, y, w - half_w, h, r1, g1, b1, a1, r2, g2, b2, a2, true)
+		else
+			local half_h = math.floor(h * fade * 0.5)
+			renderer.gradient(x, y, w, half_h, r2, g2, b2, a2, r1, g1, b1, a1, false)
+			renderer.gradient(x, y + half_h, w, h - half_h, r1, g1, b1, a1, r2, g2, b2, a2, false)
+		end
+	end
 
-    function custom_scope.paint_ui()
-        local me = entity.get_local_player()
-        if not me then return end
-        if interface.reference and interface.reference.visuals and interface.reference.visuals.scope then
-            interface.reference.visuals.scope:override(true)
-        end
-    end
+	function custom_scope.paint_ui()
+		local me = entity.get_local_player()
+		if not me then return end
+		if interface.reference and interface.reference.visuals and interface.reference.visuals.scope then
+			interface.reference.visuals.scope:override(true)
+		end
+	end
 
-    function custom_scope.render()
-        local me = entity.get_local_player()
-        if not me or not entity.is_alive(me) then return end
+	function custom_scope.render()
+		local me = entity.get_local_player()
+		if not me or not entity.is_alive(me) then return end
 
-        if interface.reference and interface.reference.visuals and interface.reference.visuals.scope then
-            interface.reference.visuals.scope:override(false)
-        end
+		if interface.reference and interface.reference.visuals and interface.reference.visuals.scope then
+			interface.reference.visuals.scope:override(false)
+		end
 
-        local scoped = entity.get_prop(me, 'm_bIsScoped') == 1
-        local current_time = globals.realtime()
-        local delta_time = current_time - (last_frame_time or current_time)
-        last_frame_time = current_time
+		local scoped = entity.get_prop(me, 'm_bIsScoped') == 1
+		local current_time = globals.realtime()
+		local delta_time = current_time - (last_frame_time or current_time)
+		last_frame_time = current_time
 
-        animate_alpha(scoped, delta_time)
-        if alpha <= 0.01 then return end
+		animate_alpha(scoped, delta_time)
+		if alpha <= 0.01 then return end
 
-        local screen_w, screen_h = client.screen_size()
-        local cx, cy = screen_w / 2, screen_h / 2
+		local screen_w, screen_h = client.screen_size()
+		local cx, cy = screen_w / 2, screen_h / 2
 
-        local r1, g1, b1, a1 = cs_color1:get()
-        local r2, g2, b2, a2 = cs_color2:get()
-        local col1 = {r = r1, g = g1, b = b1, a = (a1 or 255) * alpha}
-        local col2 = {r = r2, g = g2, b = b2, a = (a2 or 255) * alpha}
+		local r1, g1, b1, a1 = cs_color1:get()
+		local r2, g2, b2, a2 = cs_color2:get()
+		local col1 = {r = r1, g = g1, b = b1, a = (a1 or 255) * alpha}
+		local col2 = {r = r2, g = g2, b = b2, a = (a2 or 255) * alpha}
 
-        local offset = math.floor((lines_offset:get() or 10) * alpha + 0.5)
-        local gap = math.floor((gap_size:get() or 4) * alpha + 0.5)
+		local offset = math.floor((lines_offset:get() or 10) * alpha + 0.5)
+		local gap = math.floor((gap_size:get() or 4) * alpha + 0.5)
 
-        -- LEFT
-        draw_gradient(cx - gap - offset, cy, offset, 1, col1.r, col1.g, col1.b, col1.a, col2.r, col2.g, col2.b, 0, true)
-        -- RIGHT
-        draw_gradient(cx + gap, cy, offset, 1, col2.r, col2.g, col2.b, 0, col1.r, col1.g, col1.b, col1.a, true)
-        -- UP
-        draw_gradient(cx, cy - gap - offset, 1, offset, col1.r, col1.g, col1.b, col1.a, col2.r, col2.g, col2.b, 0, false)
-        -- DOWN
-        draw_gradient(cx, cy + gap, 1, offset, col2.r, col2.g, col2.b, 0, col1.r, col1.g, col1.b, col1.a, false)
-    end
+		-- LEFT
+		draw_gradient(cx - gap - offset, cy, offset, 1, col1.r, col1.g, col1.b, col1.a, col2.r, col2.g, col2.b, 0, true)
+		-- RIGHT
+		draw_gradient(cx + gap, cy, offset, 1, col2.r, col2.g, col2.b, 0, col1.r, col1.g, col1.b, col1.a, true)
+		-- UP
+		draw_gradient(cx, cy - gap - offset, 1, offset, col1.r, col1.g, col1.b, col1.a, col2.r, col2.g, col2.b, 0, false)
+		-- DOWN
+		draw_gradient(cx, cy + gap, 1, offset, col2.r, col2.g, col2.b, 0, col1.r, col1.g, col1.b, col1.a, false)
+	end
 
-    switch:set_event('paint', custom_scope.render, function(this)
-        return this:get()
-    end)
+	switch:set_event('paint', custom_scope.render, function(this)
+		return this:get()
+	end)
 
-    switch:set_event('paint_ui', custom_scope.paint_ui)
+	switch:set_event('paint_ui', custom_scope.paint_ui)
 end
 end
 
 -- hs fix
 local hideshots_fix do
-    local fake_lag_ref = { safe_ref('AA', 'Fake lag', 'Enabled') }
+	local fake_lag_ref = { safe_ref('AA', 'Fake lag', 'Enabled') }
 
-    local function restore()
-        if fake_lag_ref[1] then
-            pcall(function() fake_lag_ref[1]:override(menu.antiaim.fakelag_enabled:get()) end)
-        end
-    end
+	local function restore()
+		if fake_lag_ref[1] then
+			pcall(function() fake_lag_ref[1]:override(menu.antiaim.fakelag_enabled:get()) end)
+		end
+	end
 
-    local function disable()
-        if fake_lag_ref[1] then
-            pcall(function() fake_lag_ref[1]:override(true) end)
-        end
-    end
+	local function disable()
+		if fake_lag_ref[1] then
+			pcall(function() fake_lag_ref[1]:override(true) end)
+		end
+	end
 
-    client.set_event_callback('setup_command', function()
-        local is_fake_duck = is_fake_duck()
-        local is_double_tap = is_double_tap()
-        local is_on_shot = is_on_shot_aa()
+	client.set_event_callback('setup_command', function()
+		local is_fd = is_fd()
+		local is_double_tap = is_double_tap()
+		local is_on_shot = is_hs()
 
-        if is_on_shot and not is_double_tap and not is_fake_duck then
-            disable()
-        else
-            restore()
-        end
-    end)
+		if is_on_shot and not is_double_tap and not is_fd then
+			disable()
+		else
+			restore()
+		end
+	end)
 
-    client.set_event_callback('shutdown', function()
-        safe_override(fake_lag_ref[1], nil)
-    end)
+	client.set_event_callback('shutdown', function()
+		safe_ovr(fake_lag_ref[1], nil)
+	end)
 end
 
 init_cvars()
